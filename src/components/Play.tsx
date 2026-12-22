@@ -13,6 +13,7 @@ import {
   COMPOSITE_ROW,
   Point,
   componentBox,
+  compositeSize,
   listPins,
   routeWires,
 } from "../wireRouting";
@@ -322,7 +323,7 @@ function fitView(items: BoardItem[], width: number, height: number): View {
   for (const item of items) {
     const box = componentBox(item);
     // Leave room for pins and the example labels either side.
-    const labelWidth = item.label ? 20 + item.label.length * 9 : 0;
+    const labelWidth = item.label ? 30 + item.label.length * 12 : 0;
     left = Math.min(
       left,
       box.left - 20 - (item.type === "INPUT" ? labelWidth : 0)
@@ -368,12 +369,6 @@ interface BoardPartProps {
   onDelete: (id: string) => void;
   onHover: (hovered: Hovered) => void;
   onLeave: () => void;
-  onDragStart: (
-    event: React.DragEvent<HTMLElement>,
-    src: string,
-    id: string,
-    type: string
-  ) => void;
 }
 
 // A placed part and its label. Defined at module level so React keeps the
@@ -385,7 +380,6 @@ const BoardPart = ({
   onDelete,
   onHover,
   onLeave,
-  onDragStart,
 }: BoardPartProps) => {
   const handleClick = (event: React.MouseEvent) => {
     if (event.shiftKey) onToggleSelected(item.id);
@@ -403,14 +397,13 @@ const BoardPart = ({
     return (
       <CompositeBox
         className="board-part"
-        draggable
+        data-part={item.id}
         style={{
           left: box.left,
           top: box.top,
           width: box.right - box.left,
           height: box.bottom - box.top,
         }}
-        onDragStart={(event) => onDragStart(event, defId, item.id, item.type)}
         onClick={handleClick}
         onAuxClick={handleAuxClick}
         onMouseEnter={() => onHover({ type: item.type, defId })}
@@ -441,7 +434,8 @@ const BoardPart = ({
         className="board-part"
         src={icon}
         alt={PART_BY_TYPE.get(item.type)?.name ?? item.type}
-        draggable
+        data-part={item.id}
+        draggable={false}
         style={{
           position: "absolute",
           height: "50px",
@@ -450,9 +444,6 @@ const BoardPart = ({
           cursor: item.type === "INPUT" ? "pointer" : "move",
           zIndex: 5,
         }}
-        onDragStart={(event) =>
-          onDragStart(event, icon ?? "", item.id, item.type)
-        }
         onClick={handleClick}
         onAuxClick={handleAuxClick}
         onMouseEnter={() => onHover({ type: item.type })}
@@ -461,11 +452,11 @@ const BoardPart = ({
       {item.label ? (
         <Label
           className="board-part"
+          data-part={item.id}
           style={{
-            left:
-              item.type === "INPUT"
-                ? item.x - 65 - item.label.length * 8.5
-                : item.x + 60,
+            // A switch's label sits to its left, right-aligned against it.
+            left: item.type === "INPUT" ? item.x - 62 : item.x + 60,
+            transform: item.type === "INPUT" ? "translateX(-100%)" : undefined,
             top: item.y - 14,
           }}
         >
@@ -508,15 +499,19 @@ const Play: React.FC<Props> = (props) => {
   const pendingFit = useRef<BoardItem[] | null>(null);
   // The pointer gesture in progress on the empty board.
   const gesture = useRef<{
-    mode: "pan" | "select";
+    mode: "pan" | "select" | "move";
     pointerX: number;
     pointerY: number;
     view: View;
     moved: boolean;
+    // For a move: where each moving part started.
+    origins?: Map<string, { x: number; y: number }>;
   } | null>(null);
-  // Where on a part the pointer grabbed it, so a move keeps that spot under
-  // the pointer instead of jumping.
-  const grabOffset = useRef({ x: 0, y: 0 });
+  // Set after a part is dragged, so the click that ends the drag doesn't also
+  // flip a switch.
+  const suppressClick = useRef(false);
+  // Pointer moves are applied at most once a frame.
+  const frame = useRef(0);
 
   const defMap = useMemo(
     () => new Map(defs.map((def) => [def.id, def])),
@@ -676,13 +671,11 @@ const Play: React.FC<Props> = (props) => {
     event.dataTransfer.setData(DRAG_SRC, src);
     event.dataTransfer.setData(DRAG_TYPE, type);
     event.dataTransfer.setData(DRAG_ID, id);
-    const item = circuit.find((part) => part.id === id);
-    if (item && playAreaRef.current) {
-      const pointer = toWorld(event.clientX, event.clientY);
-      grabOffset.current = { x: item.x - pointer.x, y: item.y - pointer.y };
-    } else {
-      grabOffset.current = { x: 0, y: 0 };
-    }
+    // Hold the drag image by its centre, which is where the part will land.
+    const ghost =
+      event.currentTarget.querySelector("img") ?? event.currentTarget;
+    const rect = ghost.getBoundingClientRect();
+    event.dataTransfer.setDragImage(ghost, rect.width / 2, rect.height / 2);
   };
 
   const addComponent = (type: string, src: string, x: number, y: number) => {
@@ -690,6 +683,14 @@ const Play: React.FC<Props> = (props) => {
     if (type === "COMPOSITE") {
       const def = defMap.get(src);
       if (!def) return;
+      const size = compositeSize({
+        name: def.name,
+        inputs: def.inputs.map((port) => port.label),
+        outputs: def.outputs.map((port) => port.label),
+      });
+      // x, y is 50, 25 in from the box's top-left; centre the box instead.
+      x += 50 - size.width / 2;
+      y += 25 - size.height / 2;
       setCircuit((previous) => [
         ...previous,
         {
@@ -718,26 +719,12 @@ const Play: React.FC<Props> = (props) => {
     event.preventDefault();
     const src = event.dataTransfer.getData(DRAG_SRC);
     const type = event.dataTransfer.getData(DRAG_TYPE);
-    const sentID = event.dataTransfer.getData(DRAG_ID);
     // Anything not dragged from the toolbox or the board (the GitHub logo, an
     // image from another tab, selected text) has no known type.
     if (!PART_BY_TYPE.has(type) && type !== "COMPOSITE") return;
 
     const pointer = toWorld(event.clientX, event.clientY);
-    const existing = circuit.find((item) => item.id === sentID);
-    if (existing) {
-      // Moving a selected part moves the whole selection with it.
-      const dx = pointer.x + grabOffset.current.x - existing.x;
-      const dy = pointer.y + grabOffset.current.y - existing.y;
-      const group = selected.has(existing.id) ? selected : new Set([existing.id]);
-      setCircuit((previous) =>
-        previous.map((item) =>
-          group.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item
-        )
-      );
-    } else {
-      addComponent(type, src, pointer.x, pointer.y);
-    }
+    addComponent(type, src, pointer.x, pointer.y);
   };
 
   // Clicking a toolbox item adds it to the middle of the view. Repeated
@@ -787,6 +774,7 @@ const Play: React.FC<Props> = (props) => {
 
   // Toggle output for input components; takes effect on the next tick.
   const switchInput = (id: string) => {
+    if (suppressClick.current) return;
     setCircuit((previous) =>
       previous.map((item) =>
         item.id === id ? { ...item, outputHigh: !item.outputHigh } : item
@@ -855,7 +843,28 @@ const Play: React.FC<Props> = (props) => {
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (event.button !== 0) return;
-    if (target.closest(".board-part, button, .selection-bar")) return;
+    if (target.closest("button, .selection-bar")) return;
+    const part = target.closest<HTMLElement>("[data-part]");
+    if (part) {
+      // Dragging a part moves it, or the whole selection if it's selected.
+      // Shift + click is left to toggle selection.
+      if (event.shiftKey) return;
+      const id = part.dataset.part!;
+      const group = selected.has(id) ? selected : new Set([id]);
+      gesture.current = {
+        mode: "move",
+        pointerX: event.clientX,
+        pointerY: event.clientY,
+        view,
+        moved: false,
+        origins: new Map(
+          circuit
+            .filter((item) => group.has(item.id))
+            .map((item) => [item.id, { x: item.x, y: item.y }])
+        ),
+      };
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     gesture.current = {
       mode: event.shiftKey ? "select" : "pan",
@@ -879,8 +888,29 @@ const Play: React.FC<Props> = (props) => {
     if (!current) return;
     const dx = event.clientX - current.pointerX;
     const dy = event.clientY - current.pointerY;
-    if (Math.abs(dx) + Math.abs(dy) > 3) current.moved = true;
-    if (current.mode === "pan") {
+    if (!current.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      current.moved = true;
+      // Capture only once it's a drag, so a plain click still reaches the part.
+      if (current.mode === "move")
+        event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (current.mode === "move") {
+      if (!current.moved || !current.origins) return;
+      const origins = current.origins;
+      const wx = dx / current.view.zoom;
+      const wy = dy / current.view.zoom;
+      cancelAnimationFrame(frame.current);
+      frame.current = requestAnimationFrame(() =>
+        setCircuit((previous) =>
+          previous.map((item) => {
+            const origin = origins.get(item.id);
+            return origin
+              ? { ...item, x: origin.x + wx, y: origin.y + wy }
+              : item;
+          })
+        )
+      );
+    } else if (current.mode === "pan") {
       setView({ ...current.view, x: current.view.x + dx, y: current.view.y + dy });
     } else {
       const rect = event.currentTarget.getBoundingClientRect();
@@ -897,6 +927,13 @@ const Play: React.FC<Props> = (props) => {
     gesture.current = null;
     setPanning(false);
     if (!current) return;
+    if (current.mode === "move") {
+      if (current.moved) {
+        suppressClick.current = true;
+        setTimeout(() => (suppressClick.current = false), 0);
+      }
+      return;
+    }
     if (current.mode === "select" && marquee) {
       const toWorldLocal = (x: number, y: number) => ({
         x: (x - view.x) / view.zoom,
@@ -1149,7 +1186,6 @@ const Play: React.FC<Props> = (props) => {
                   onDelete={(id) => removeComponents(new Set([id]))}
                   onHover={setHovered}
                   onLeave={() => setHovered(null)}
-                  onDragStart={dragStartHandler}
                 />
                 {renderPins(item)}
               </div>

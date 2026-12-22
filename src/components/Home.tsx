@@ -1,11 +1,6 @@
-import styled, { keyframes } from "styled-components";
+import styled from "styled-components";
 
 import Chip from "/src/assets/chip.png";
-
-const float = keyframes`
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
-`;
 
 const Wrapper = styled.section`
   min-height: 100vh;
@@ -88,15 +83,10 @@ const Illustration = styled.img`
   width: 100%;
   max-width: 480px;
   justify-self: center;
-  animation: ${float} 6s ease-in-out infinite;
 
   @media (max-width: 900px) {
     max-width: 300px;
     grid-row: 1;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
   }
 `;
 
