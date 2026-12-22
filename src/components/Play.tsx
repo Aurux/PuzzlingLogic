@@ -977,7 +977,7 @@ const Play: React.FC<Props> = (props) => {
     if (tooltipShow == "Output" || tooltipShow == "LED") {
       return (
         <TooltipDiv>
-          <h2>Ouptut LED</h2>
+          <h2>Output LED</h2>
           Lights up when receiving a signal.
         </TooltipDiv>
       );
@@ -1054,7 +1054,7 @@ const Play: React.FC<Props> = (props) => {
       return (
         <TooltipDiv>
           <h2>{tooltipShow}</h2>
-          Outputs a signal when either inputs are high.
+          Outputs a signal when either input is high.
           <br />
           <TooltipTable>
             <thead>
@@ -1126,7 +1126,7 @@ const Play: React.FC<Props> = (props) => {
       return (
         <TooltipDiv>
           <h2>{tooltipShow}</h2>
-          Outputs a signal unless both outputs are high.
+          Outputs a signal unless both inputs are high.
           <br />
           <TooltipTable>
             <thead>
@@ -1162,7 +1162,7 @@ const Play: React.FC<Props> = (props) => {
       return (
         <TooltipDiv>
           <h2>{tooltipShow}</h2>
-          Outputs a signal only when both outputs are low.
+          Outputs a signal only when both inputs are low.
           <br />
           <TooltipTable>
             <thead>
@@ -1245,8 +1245,8 @@ const Play: React.FC<Props> = (props) => {
             <InfoPill
               className={
                 running
-                  ? "badge badge-pill badge-warning"
-                  : "badge badge-pill badge-info"
+                  ? "badge rounded-pill text-bg-warning"
+                  : "badge rounded-pill text-bg-info"
               }
             >
               {running ? "Running" : "Stopped"}
