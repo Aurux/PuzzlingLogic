@@ -872,3 +872,44 @@ export function previewWires(
   }
   return { paths, junctions };
 }
+
+// How far a wire's hop over another reaches either side of the crossing.
+export const HOP_RADIUS = 8;
+
+// Where wires cross without connecting, as on a circuit diagram: for each
+// wire, the points where one of its horizontal runs crosses a vertical run
+// of a wire carrying a different signal. Those points are drawn as hops.
+// Wires of the same signal meet at junction dots instead.
+export function wireCrossings(
+  paths: Map<string, Point[]>,
+  netOf: (key: string) => string
+): Map<string, Point[]> {
+  type Run = { key: string; net: string; at: number; from: number; to: number };
+  const horizontal: Run[] = [];
+  const vertical: Run[] = [];
+  for (const [key, points] of paths) {
+    const net = netOf(key);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      if (a.y === b.y && a.x !== b.x) {
+        horizontal.push({ key, net, at: a.y, from: Math.min(a.x, b.x), to: Math.max(a.x, b.x) });
+      } else if (a.x === b.x && a.y !== b.y) {
+        vertical.push({ key, net, at: a.x, from: Math.min(a.y, b.y), to: Math.max(a.y, b.y) });
+      }
+    }
+  }
+  const crossings = new Map<string, Point[]>();
+  for (const h of horizontal) {
+    for (const v of vertical) {
+      if (h.net === v.net) continue;
+      // Strictly inside both runs, leaving room for the hop.
+      if (v.at - HOP_RADIUS <= h.from || v.at + HOP_RADIUS >= h.to) continue;
+      if (h.at <= v.from || h.at >= v.to) continue;
+      const list = crossings.get(h.key) ?? [];
+      list.push({ x: v.at, y: h.at });
+      crossings.set(h.key, list);
+    }
+  }
+  return crossings;
+}

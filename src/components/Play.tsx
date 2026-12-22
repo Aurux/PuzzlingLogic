@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 
 import { CircuitItem, ArrowItem } from "./Examples";
 import Toolbox, { Hovered } from "./Toolbox";
+import HelpDialog from "./HelpDialog";
 import MakeComponentDialog, {
   MakeComponentResult,
   PortDraft,
@@ -17,6 +18,8 @@ import {
   segmentPinName,
   Point,
   componentBox,
+  HOP_RADIUS,
+  wireCrossings,
   compositeSize,
   listPins,
   pinPosition,
@@ -45,16 +48,13 @@ import {
   CLOCK_ON_ICON,
   LED_ON_ICON,
   PART_BY_TYPE,
+  PARTS,
   SWITCH_OFF_ICON,
   SWITCH_ON_ICON,
 } from "../parts";
 import { loadLibrary, saveLibrary } from "../library";
 
 import InvertedChip from "/src/assets/chip2.png";
-import resetVid from "/src/assets/helpVideos/reset.webm";
-import linkVid from "/src/assets/helpVideos/makeLink.webm";
-import addMoveVid from "/src/assets/helpVideos/addRemoveMoveComp.webm";
-import inputVid from "/src/assets/helpVideos/toggleInputs.webm";
 
 // A part on the board. Primitive parts are drawn from their type's icon;
 // composites are drawn as a labelled box.
@@ -416,7 +416,8 @@ const LabelInput = styled.input`
 
 const Label = styled.div`
   position: absolute;
-  padding: 2px;
+  padding: 0 6px;
+  line-height: 1.5;
   border: 2px solid black;
   border-radius: 5px;
   background: white;
@@ -483,32 +484,6 @@ const HelpButton = styled.button`
   right: 8px;
   bottom: 8px;
   z-index: 20;
-`;
-
-const HelpDiv = styled.div`
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  background: #444853;
-  position: relative;
-  border: solid #444853;
-  border-radius: 0 10px 10px 0;
-  padding: 16px 16px 56px 16px;
-  color: white;
-  text-align: center;
-`;
-
-const HelpGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 24px;
-
-  video {
-    width: 100%;
-    max-width: 500px;
-    margin-top: 8px;
-  }
 `;
 
 interface View {
@@ -578,10 +553,35 @@ function fitView(
   };
 }
 
-function wirePath(points: Point[]) {
-  return points
-    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`)
-    .join(" ");
+// An SVG path through the points. Where the wire crosses another without
+// connecting (hops), a horizontal run arches over it.
+function wirePath(points: Point[], hops: Point[] = []) {
+  const r = HOP_RADIUS;
+  const parts = points.length ? [`M${points[0].x} ${points[0].y}`] : [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    if (a.y === b.y && hops.length) {
+      const dir = Math.sign(b.x - a.x);
+      const over = hops
+        .filter((hop) => hop.y === a.y && (hop.x - a.x) * dir > 0 && (b.x - hop.x) * dir > 0)
+        .sort((p, q) => (p.x - q.x) * dir);
+      let last = -Infinity;
+      for (const hop of over) {
+        // Hops closer together than one hop merge into it.
+        if (Math.abs(hop.x - last) < 2 * r + 2) continue;
+        last = hop.x;
+        // Clockwise from left to right, or anticlockwise from right to left,
+        // goes over the top.
+        parts.push(
+          `L${hop.x - dir * r} ${a.y}`,
+          `A${r} ${r} 0 0 ${dir > 0 ? 1 : 0} ${hop.x + dir * r} ${a.y}`
+        );
+      }
+    }
+    parts.push(`L${b.x} ${b.y}`);
+  }
+  return parts.join(" ");
 }
 
 const componentOf = (pinId: string) => parsePin(pinId)?.componentId ?? "";
@@ -594,14 +594,16 @@ function labelAnchor(item: BoardItem): {
   x: number;
   y: number;
   align: "left" | "right" | "center";
+  // Centred on y, beside the part, rather than hanging from it.
+  middle?: boolean;
 } {
   const box = componentBox(item);
   switch (item.type) {
     case "INPUT":
     case "CLOCK":
-      return { x: item.x - 62, y: item.y - 14, align: "right" };
+      return { x: item.x - 60, y: item.y, align: "right", middle: true };
     case "LED":
-      return { x: item.x + 60, y: item.y - 14, align: "left" };
+      return { x: item.x + 47, y: item.y, align: "left", middle: true };
     case "TEXT":
       return { x: box.left, y: box.top, align: "left" };
     default:
@@ -609,12 +611,13 @@ function labelAnchor(item: BoardItem): {
   }
 }
 
-const alignTransform = (align: "left" | "right" | "center") =>
-  align === "right"
-    ? "translateX(-100%)"
-    : align === "center"
-    ? "translateX(-50%)"
-    : undefined;
+const alignTransform = (
+  align: "left" | "right" | "center",
+  middle = false
+) =>
+  `translate(${align === "right" ? "-100%" : align === "center" ? "-50%" : "0"}, ${
+    middle ? "-50%" : "0"
+  })`;
 
 const isBank = (type: string) => type === SWITCH_BANK || type === LED_BANK;
 
@@ -627,6 +630,10 @@ const clockSpeedLabel = (count: number, speed: number) => {
   const hz = (1000 * speed) / (2 * count * TICK_MS);
   return hz >= 1 ? `${hz} Hz` : `1/${Math.round(1 / hz)} Hz`;
 };
+// Names a toolbox item: a part type, or a made component by its id.
+const ghostKey = (type: string, src: string) =>
+  type === "COMPOSITE" ? `COMPOSITE:${src}` : type;
+
 // Parts whose size is set with − and +.
 const hasCount = (type: string) => isBank(type) || type === SEVEN_SEG;
 
@@ -773,7 +780,7 @@ const BoardPart = ({
         style={{
           left: anchor.x,
           top: anchor.y,
-          transform: alignTransform(anchor.align),
+          transform: alignTransform(anchor.align, anchor.middle),
         }}
         onDoubleClick={handleDoubleClick}
       >
@@ -971,7 +978,7 @@ const LabelEditor = ({
   onDone: (text: string | null) => void;
 }) => {
   const [text, setText] = useState(item.label ?? "");
-  const anchor = hasCount(item.type)
+  const anchor: ReturnType<typeof labelAnchor> = hasCount(item.type)
     ? (() => {
         const box = componentBox(item);
         return { x: (box.left + box.right) / 2, y: box.top - 2, align: "center" as const };
@@ -987,7 +994,7 @@ const LabelEditor = ({
       style={{
         left: anchor.x,
         top: anchor.y,
-        transform: alignTransform(anchor.align),
+        transform: alignTransform(anchor.align, anchor.middle),
       }}
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => setText(event.target.value)}
@@ -1052,6 +1059,9 @@ const Play: React.FC<Props> = (props) => {
   // Pointer moves are applied at most once a frame.
   const frame = useRef(0);
 
+  // The hidden copies of toolbox items used as drag images, by ghostKey.
+  const ghostRefs = useRef(new Map<string, HTMLDivElement>());
+
   const defMap = useMemo(
     () => new Map(defs.map((def) => [def.id, def])),
     [defs]
@@ -1115,6 +1125,14 @@ const Play: React.FC<Props> = (props) => {
     return layout;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geometryKey, moving]);
+
+  // Hops where wires cross without connecting.
+  const wireHops = useMemo(() => {
+    const netOf = new Map(arrows.map((arrow) => [arrow.key, arrow.start]));
+    return wireCrossings(wireLayout.paths, (key) => netOf.get(key) ?? key);
+    // Which wire carries which signal only changes with the geometry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wireLayout]);
 
   // Set circuit from example if props are set, and fit it to the screen.
   useEffect(() => {
@@ -1254,110 +1272,170 @@ const Play: React.FC<Props> = (props) => {
     event.dataTransfer.setData(DRAG_SRC, src);
     event.dataTransfer.setData(DRAG_TYPE, type);
     event.dataTransfer.setData(DRAG_ID, id);
-    // The drag image is the part at the size it will be on the board, held
-    // by its centre, which is where it lands. Browsers would otherwise draw
-    // the toolbox icon at its full natural size.
-    const icon = event.currentTarget.querySelector("img");
-    let ghost: HTMLElement;
-    if (icon && type !== "COMPOSITE" && !hasCount(type) && type !== "TEXT") {
-      // A copy of the icon, which is already loaded, sized explicitly. It
-      // goes inside a div: given an image itself, Firefox ignores its CSS
-      // size and drags the picture at its natural size.
-      const image = icon.cloneNode() as HTMLImageElement;
-      const height = 50 * view.zoom;
-      const ratio = icon.naturalWidth / icon.naturalHeight || 2;
-      const width = height * ratio;
-      Object.assign(image.style, {
-        display: "block",
-        height: `${height}px`,
-        width: `${width}px`,
-        maxWidth: "none",
-      });
-      ghost = document.createElement("div");
-      Object.assign(ghost.style, { width: `${width}px`, height: `${height}px` });
-      ghost.appendChild(image);
-    } else {
-      // Boxes are drawn by the board, so the tile itself stands in for them.
-      ghost = event.currentTarget.cloneNode(true) as HTMLElement;
-      ghost.style.width = `${event.currentTarget.offsetWidth}px`;
+    // The drag image is a copy of the part as it will look on the board, at
+    // the board's zoom, held at the point that lands under the pointer.
+    // Browsers would otherwise draw the toolbox tile, or its icon at its full
+    // natural size.
+    const ghost = ghostRefs.current.get(ghostKey(type, src));
+    if (ghost) {
+      const at = ghostHotspots.get(ghostKey(type, src));
+      if (at) event.dataTransfer.setDragImage(ghost, at.x, at.y);
     }
-    Object.assign(ghost.style, {
-      position: "fixed",
-      top: "-1000px",
-      left: "-1000px",
-      pointerEvents: "none",
-    });
-    document.body.appendChild(ghost);
-    const rect = ghost.getBoundingClientRect();
-    event.dataTransfer.setDragImage(ghost, rect.width / 2, rect.height / 2);
-    // The browser has taken its picture by the next frame.
-    setTimeout(() => ghost.remove(), 0);
   };
 
-  const addComponent = (type: string, src: string, x: number, y: number) => {
-    const id = uuidv4();
+  const makeItem = (
+    id: string,
+    type: string,
+    src: string,
+    x: number,
+    y: number
+  ): BoardItem | undefined => {
     if (type === "COMPOSITE") {
       const def = defMap.get(src);
-      if (!def) return;
+      if (!def) return undefined;
       const size = compositeSize({
         name: def.name,
         inputs: def.inputs.map((port) => port.label),
         outputs: def.outputs.map((port) => port.label),
       });
       // x, y is 50, 25 in from the box's top-left; centre the box instead.
-      x += 50 - size.width / 2;
-      y += 25 - size.height / 2;
-      setCircuit((previous) => [
-        ...previous,
-        {
-          id,
-          type,
-          x,
-          y,
-          outputHigh: false,
-          composite: {
-            defId: def.id,
-            name: def.name,
-            inputs: def.inputs.map((port) => port.label),
-            outputs: def.outputs.map((port) => port.label),
-          },
+      return {
+        id,
+        type,
+        x: x + 50 - size.width / 2,
+        y: y + 25 - size.height / 2,
+        outputHigh: false,
+        composite: {
+          defId: def.id,
+          name: def.name,
+          inputs: def.inputs.map((port) => port.label),
+          outputs: def.outputs.map((port) => port.label),
         },
-      ]);
-    } else if (hasCount(type)) {
-      const count = type === SEVEN_SEG ? 1 : 4;
-      setCircuit((previous) => [
-        ...previous,
-        {
-          id,
-          type,
-          x,
-          y,
-          outputHigh: false,
-          count,
-          bits: Array(bankPins({ type, count })).fill(false),
-        },
-      ]);
-    } else if (type === "TEXT") {
-      setCircuit((previous) => [
-        ...previous,
-        { id, type, x, y, outputHigh: false, label: "Label" },
-      ]);
-      setEditing(id);
-    } else {
-      setCircuit((previous) => [
-        ...previous,
-        {
-          id,
-          type,
-          src,
-          x,
-          y,
-          outputHigh: type === "NOT",
-          ...(type === "CLOCK" ? { count: CLOCK_PERIOD } : {}),
-        },
-      ]);
+      };
     }
+    if (hasCount(type)) {
+      const count = type === SEVEN_SEG ? 1 : 4;
+      return {
+        id,
+        type,
+        x,
+        y,
+        outputHigh: false,
+        count,
+        bits: Array(bankPins({ type, count })).fill(false),
+      };
+    }
+    if (type === "TEXT") {
+      return { id, type, x, y, outputHigh: false, label: "Label" };
+    }
+    return {
+      id,
+      type,
+      src,
+      x,
+      y,
+      outputHigh: type === "NOT",
+      ...(type === "CLOCK" ? { count: CLOCK_PERIOD } : {}),
+    };
   };
+
+  const addComponent = (type: string, src: string, x: number, y: number) => {
+    const item = makeItem(uuidv4(), type, src, x, y);
+    if (!item) return;
+    setCircuit((previous) => [...previous, item]);
+    if (type === "TEXT") setEditing(item.id);
+  };
+
+  // Every toolbox item drawn as it would be on the board, out of sight, for
+  // drag images: they must already be drawn when a drag starts. The pointer
+  // lands at world 0, 0, so the hotspot is that point within the copy.
+  const ghostItems = useMemo(() => {
+    const kinds = [
+      ...PARTS.map((part) => ({ type: part.type, src: part.icon })),
+      ...defs.map((def) => ({ type: "COMPOSITE", src: def.id })),
+    ];
+    return kinds.flatMap(({ type, src }) => {
+      const item = makeItem(`ghost-${ghostKey(type, src)}`, type, src, 0, 0);
+      if (!item) return [];
+      const box = componentBox(item);
+      // Pins stick out past the box.
+      const pad = 20;
+      return [
+        {
+          key: ghostKey(type, src),
+          item,
+          left: box.left - pad,
+          top: box.top - pad,
+          width: box.right - box.left + 2 * pad,
+          height: box.bottom - box.top + 2 * pad,
+        },
+      ];
+    });
+    // makeItem only reads defMap, which follows defs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defMap]);
+  const ghostHotspots = new Map(
+    ghostItems.map((ghost) => [
+      ghost.key,
+      { x: -ghost.left * view.zoom, y: -ghost.top * view.zoom },
+    ])
+  );
+  const ghostStage = useMemo(
+    () => (
+      <div aria-hidden="true">
+        {ghostItems.map((ghost) => (
+          <div
+            key={ghost.key}
+            ref={(element) => {
+              if (element) ghostRefs.current.set(ghost.key, element);
+              else ghostRefs.current.delete(ghost.key);
+            }}
+            style={{
+              position: "fixed",
+              left: -4000,
+              top: 0,
+              width: ghost.width * view.zoom,
+              height: ghost.height * view.zoom,
+              overflow: "hidden",
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                transformOrigin: "0 0",
+                transform: `scale(${view.zoom}) translate(${-ghost.left}px, ${-ghost.top}px)`,
+              }}
+            >
+              <BoardPart
+                item={ghost.item}
+                speed={speed}
+                editing={false}
+                onToggleInput={() => {}}
+                onToggleBit={() => {}}
+                onResize={() => {}}
+                onToggleSelected={() => {}}
+                onEditLabel={() => {}}
+                onDelete={() => {}}
+                onHover={() => {}}
+                onLeave={() => {}}
+              />
+              {listPins(ghost.item).map((pin) => (
+                <Node
+                  key={pin.name}
+                  tabIndex={-1}
+                  style={{ left: pin.x - 10, top: pin.y - 10 }}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    ),
+    [ghostItems, view.zoom, speed]
+  );
 
   const dropHandler = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1701,7 +1779,8 @@ const Play: React.FC<Props> = (props) => {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (dialogOpen || target.closest("input, textarea, select")) return;
+      if (dialogOpen || !isHelpHidden) return;
+      if (target.closest("input, textarea, select")) return;
       if (event.key === "Delete" || event.key === "Backspace") {
         if (selected.size > 0) {
           event.preventDefault();
@@ -1895,6 +1974,7 @@ const Play: React.FC<Props> = (props) => {
 
   return (
     <Wrapper onMouseUp={clearPendingConnection}>
+      {ghostStage}
       <Toolbox
         running={running}
         onToggleRun={() => setRunning(!running)}
@@ -1909,297 +1989,200 @@ const Play: React.FC<Props> = (props) => {
         onDragStart={dragStartHandler}
         onDeleteDef={deleteDef}
       />
-      {isHelpHidden && (
-        <PlayArea
-          id="playArea"
-          ref={playAreaRef}
-          className={[
-            panning ? "panning" : "",
-            start !== "" ? `wiring from-${parsePin(start)?.kind}` : "",
-          ].join(" ")}
+      <PlayArea
+        id="playArea"
+        ref={playAreaRef}
+        className={[
+          panning ? "panning" : "",
+          start !== "" ? `wiring from-${parsePin(start)?.kind}` : "",
+        ].join(" ")}
+        style={{
+          backgroundSize: `${20 * view.zoom}px ${20 * view.zoom}px`,
+          backgroundPosition: `${view.x}px ${view.y}px`,
+        }}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={dropHandler}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      >
+        {circuit.length === 0 && (
+          <EmptyHint>
+            <div className="h5">Your board is empty</div>
+            Drag parts here from the toolbox, or click one to add it. Open
+            an example from the menu to see a working circuit.
+          </EmptyHint>
+        )}
+        <World
           style={{
-            backgroundSize: `${20 * view.zoom}px ${20 * view.zoom}px`,
-            backgroundPosition: `${view.x}px ${view.y}px`,
+            transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
           }}
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={dropHandler}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
         >
-          {circuit.length === 0 && (
-            <EmptyHint>
-              <div className="h5">Your board is empty</div>
-              Drag parts here from the toolbox, or click one to add it. Open
-              an example from the menu to see a working circuit.
-            </EmptyHint>
-          )}
-          <World
-            style={{
-              transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
-            }}
-          >
-            {selectedItems.map((item) => {
-              const box = componentBox(item);
-              return (
-                <SelectionOutline
-                  key={item.id}
-                  style={{
-                    left: box.left - 8,
-                    top: box.top - 8,
-                    width: box.right - box.left + 16,
-                    height: box.bottom - box.top + 16,
-                  }}
-                />
-              );
-            })}
-            {circuit.map((item) => (
-              <div key={item.id}>
-                <BoardPart
+          {selectedItems.map((item) => {
+            const box = componentBox(item);
+            return (
+              <SelectionOutline
+                key={item.id}
+                style={{
+                  left: box.left - 8,
+                  top: box.top - 8,
+                  width: box.right - box.left + 16,
+                  height: box.bottom - box.top + 16,
+                }}
+              />
+            );
+          })}
+          {circuit.map((item) => (
+            <div key={item.id}>
+              <BoardPart
+                item={item}
+                speed={speed}
+                editing={editing === item.id}
+                onToggleInput={switchInput}
+                onToggleBit={toggleBit}
+                onResize={resizeBank}
+                onToggleSelected={toggleSelected}
+                onEditLabel={setEditing}
+                onDelete={(id) => removeComponents(new Set([id]))}
+                onHover={setHovered}
+                onLeave={() => setHovered(null)}
+              />
+              {renderPins(item)}
+              {editing === item.id && (
+                <LabelEditor
                   item={item}
-                  speed={speed}
-                  editing={editing === item.id}
-                  onToggleInput={switchInput}
-                  onToggleBit={toggleBit}
-                  onResize={resizeBank}
-                  onToggleSelected={toggleSelected}
-                  onEditLabel={setEditing}
-                  onDelete={(id) => removeComponents(new Set([id]))}
-                  onHover={setHovered}
-                  onLeave={() => setHovered(null)}
+                  onDone={(text) => finishLabel(item.id, text)}
                 />
-                {renderPins(item)}
-                {editing === item.id && (
-                  <LabelEditor
-                    item={item}
-                    onDone={(text) => finishLabel(item.id, text)}
-                  />
-                )}
-              </div>
-            ))}
-            <Wires>
-              {wirePreview()}
-              {/* Inactive wires first so live signals are drawn on top. */}
-              {[...arrows]
-                .sort((a, b) => Number(a.active) - Number(b.active))
-                .map((arrow) => {
-                  const points = wireLayout.paths.get(arrow.key);
-                  if (!points) return null;
-                  return (
-                    <path
-                      key={arrow.key}
-                      d={wirePath(points)}
-                      stroke={arrow.active ? ON : OFF}
-                      strokeWidth={4}
-                      strokeLinejoin="round"
-                      strokeLinecap="round"
-                      fill="none"
-                    />
-                  );
-                })}
-              {/* Dots where a signal splits. */}
-              {wireLayout.junctions.map((junction) => {
-                const active = arrows.some(
-                  (arrow) => arrow.start === junction.net && arrow.active
-                );
+              )}
+            </div>
+          ))}
+          <Wires>
+            {wirePreview()}
+            {/* Inactive wires first so live signals are drawn on top. */}
+            {[...arrows]
+              .sort((a, b) => Number(a.active) - Number(b.active))
+              .map((arrow) => {
+                const points = wireLayout.paths.get(arrow.key);
+                if (!points) return null;
                 return (
-                  <circle
-                    key={`${junction.net}:${junction.x},${junction.y}`}
-                    cx={junction.x}
-                    cy={junction.y}
-                    r={5}
-                    fill={active ? ON : OFF}
+                  <path
+                    key={arrow.key}
+                    d={wirePath(points, wireHops.get(arrow.key))}
+                    stroke={arrow.active ? ON : OFF}
+                    strokeWidth={4}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    fill="none"
                   />
                 );
               })}
-            </Wires>
-          </World>
+            {/* Dots where a signal splits. */}
+            {wireLayout.junctions.map((junction) => {
+              const active = arrows.some(
+                (arrow) => arrow.start === junction.net && arrow.active
+              );
+              return (
+                <circle
+                  key={`${junction.net}:${junction.x},${junction.y}`}
+                  cx={junction.x}
+                  cy={junction.y}
+                  r={5}
+                  fill={active ? ON : OFF}
+                />
+              );
+            })}
+          </Wires>
+        </World>
 
-          {marquee && (
-            <Marquee
-              style={{
-                left: Math.min(marquee.x0, marquee.x1),
-                top: Math.min(marquee.y0, marquee.y1),
-                width: Math.abs(marquee.x1 - marquee.x0),
-                height: Math.abs(marquee.y1 - marquee.y0),
-              }}
-            />
-          )}
+        {marquee && (
+          <Marquee
+            style={{
+              left: Math.min(marquee.x0, marquee.x1),
+              top: Math.min(marquee.y0, marquee.y1),
+              width: Math.abs(marquee.x1 - marquee.x0),
+              height: Math.abs(marquee.y1 - marquee.y0),
+            }}
+          />
+        )}
 
-          {selected.size > 0 && (
-            <SelectionBar className="selection-bar">
-              <span className="me-1">{selected.size} selected</span>
-              <button
-                type="button"
-                className="btn btn-sm btn-success"
-                onClick={() => setDialogOpen(true)}
-                title="Turn the selected parts into a reusable component"
-              >
-                Make component
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-danger"
-                onClick={() => removeComponents(selected)}
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-light"
-                onClick={() => setSelected(new Set())}
-                aria-label="Clear selection"
-                title="Clear selection (Esc)"
-              >
-                ✕
-              </button>
-            </SelectionBar>
-          )}
-
-          <ViewControls className="btn-group btn-group-sm" role="group">
+        {selected.size > 0 && (
+          <SelectionBar className="selection-bar">
+            <span className="me-1">{selected.size} selected</span>
             <button
               type="button"
-              className="btn btn-light"
-              onClick={() => zoomAtCentre(1 / 1.25)}
-              title="Zoom out"
-              aria-label="Zoom out"
+              className="btn btn-sm btn-success"
+              onClick={() => setDialogOpen(true)}
+              title="Turn the selected parts into a reusable component"
             >
-              −
+              Make component
             </button>
             <button
               type="button"
-              className="btn btn-light"
-              onClick={() => zoomAtCentre(1 / view.zoom)}
-              title="Reset zoom to 100%"
+              className="btn btn-sm btn-outline-danger"
+              onClick={() => removeComponents(selected)}
             >
-              {Math.round(view.zoom * 100)}%
+              Delete
             </button>
             <button
               type="button"
-              className="btn btn-light"
-              onClick={() => zoomAtCentre(1.25)}
-              title="Zoom in"
-              aria-label="Zoom in"
+              className="btn btn-sm btn-outline-light"
+              onClick={() => setSelected(new Set())}
+              aria-label="Clear selection"
+              title="Clear selection (Esc)"
             >
-              +
+              ✕
             </button>
-            <button
-              type="button"
-              className="btn btn-light"
-              onClick={fitToScreen}
-              title="Fit the circuit to the screen"
-            >
-              Fit
-            </button>
-          </ViewControls>
+          </SelectionBar>
+        )}
 
-          <HelpButton
+        <ViewControls className="btn-group btn-group-sm" role="group">
+          <button
             type="button"
-            className="btn btn-outline-secondary"
-            onClick={() => setIsHelpHidden(false)}
+            className="btn btn-light"
+            onClick={() => zoomAtCentre(1 / 1.25)}
+            title="Zoom out"
+            aria-label="Zoom out"
           >
-            Help
-          </HelpButton>
-        </PlayArea>
-      )}
+            −
+          </button>
+          <button
+            type="button"
+            className="btn btn-light"
+            onClick={() => zoomAtCentre(1 / view.zoom)}
+            title="Reset zoom to 100%"
+          >
+            {Math.round(view.zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            className="btn btn-light"
+            onClick={() => zoomAtCentre(1.25)}
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="btn btn-light"
+            onClick={fitToScreen}
+            title="Fit the circuit to the screen"
+          >
+            Fit
+          </button>
+        </ViewControls>
+
+        <HelpButton
+          type="button"
+          className="btn btn-outline-secondary"
+          onClick={() => setIsHelpHidden(false)}
+        >
+          Help
+        </HelpButton>
+      </PlayArea>
       {!isHelpHidden && (
-        <HelpDiv>
-          <h1>How to use the sandbox</h1>
-          <HelpGrid>
-            <div>
-              <b>Adding, moving & removing parts.</b> <br />
-              Drag parts from the toolbox, or click one to add it. Drag a part
-              to move it; middle-click it (or select it and press Delete) to
-              remove it.
-              <br />
-              <video controls muted>
-                <source src={addMoveVid} type="video/webm" />
-                Your browser does not support the video tag.
-              </video>
-            </div>
-            <div>
-              <b>Linking parts.</b>
-              <br /> Drag from an output node to an input node, or the other
-              way round; a dashed wire follows the pointer until you let go.
-              Let go anywhere else, or press Escape, to cancel. Middle-click a
-              node to remove its wires.
-              <br />
-              <video controls muted>
-                <source src={linkVid} type="video/webm" />
-                Your browser does not support the video tag.
-              </video>
-            </div>
-            <div>
-              <b>Running the circuit & toggling inputs.</b>
-              <br /> Press Run, then click Input switches to turn them on and
-              off. You can keep editing while it runs.
-              <br />
-              <video controls muted>
-                <source src={inputVid} type="video/webm" />
-                Your browser does not support the video tag.
-              </video>
-            </div>
-            <div>
-              <b>Clearing the board.</b>
-              <br />
-              Clear removes every part and wire and stops the circuit.
-              <br />
-              <video controls muted>
-                <source src={resetVid} type="video/webm" />
-                Your browser does not support the video tag.
-              </video>
-            </div>
-            <div>
-              <b>Making your own components.</b>
-              <br />
-              Shift + drag around a circuit to select it (Shift + click adds
-              or removes single parts), then choose Make component. Its
-              switches and switch banks become the component's inputs and its
-              LEDs and LED banks its outputs. It then appears under My
-              components in the toolbox, ready to use like any other part.
-            </div>
-            <div>
-              <b>Banks.</b>
-              <br />
-              A switch bank or LED bank is a row of switches or LEDs. Use − and
-              + at the bottom to change how many there are. The title shows the
-              binary number they make, with the top one as bit 0.
-            </div>
-            <div>
-              <b>Clocks and displays.</b>
-              <br />
-              A Clock turns itself on and off while the circuit runs, for
-              counters and other circuits that step in time; − and + under it
-              change its speed, and Speed above the toolbox speeds up the
-              whole circuit. A 7-segment
-              display lights a segment for each input that's on, a to g for
-              each digit; use − and + to put more digits side by side.
-            </div>
-            <div>
-              <b>Labels.</b>
-              <br />
-              Double-click any part to give it a label that moves with it, or
-              add a Text label from the toolbox to put a note anywhere.
-              Double-click a label to change it; clearing a Text label's text
-              removes it.
-            </div>
-            <div>
-              <b>Moving around the board.</b>
-              <br />
-              Drag empty space to pan, use the mouse wheel or the − / + buttons
-              to zoom, and Fit to bring the whole circuit into view.
-            </div>
-          </HelpGrid>
-          <HelpButton
-            type="button"
-            style={{ top: 8, bottom: "auto" }}
-            className="btn btn-outline-light"
-            onClick={() => setIsHelpHidden(true)}
-          >
-            Close
-          </HelpButton>
-        </HelpDiv>
+        <HelpDialog onClose={() => setIsHelpHidden(true)} />
       )}
       {dialogOpen && (
         <MakeComponentDialog

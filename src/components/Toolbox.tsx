@@ -328,7 +328,7 @@ function PartInfo({
     return (
       <Hint>
         Drag a part onto the board, or click it to drop it in the middle. Hover
-        over any part to see how it works.
+        over any part to see how it works, and press Help for all the controls.
       </Hint>
     );
   }
