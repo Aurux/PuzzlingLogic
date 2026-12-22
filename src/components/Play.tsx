@@ -1260,16 +1260,22 @@ const Play: React.FC<Props> = (props) => {
     const icon = event.currentTarget.querySelector("img");
     let ghost: HTMLElement;
     if (icon && type !== "COMPOSITE" && !hasCount(type) && type !== "TEXT") {
-      // A copy of the icon, which is already loaded, sized explicitly.
+      // A copy of the icon, which is already loaded, sized explicitly. It
+      // goes inside a div: given an image itself, Firefox ignores its CSS
+      // size and drags the picture at its natural size.
       const image = icon.cloneNode() as HTMLImageElement;
       const height = 50 * view.zoom;
       const ratio = icon.naturalWidth / icon.naturalHeight || 2;
+      const width = height * ratio;
       Object.assign(image.style, {
+        display: "block",
         height: `${height}px`,
-        width: `${height * ratio}px`,
+        width: `${width}px`,
         maxWidth: "none",
       });
-      ghost = image;
+      ghost = document.createElement("div");
+      Object.assign(ghost.style, { width: `${width}px`, height: `${height}px` });
+      ghost.appendChild(image);
     } else {
       // Boxes are drawn by the board, so the tile itself stands in for them.
       ghost = event.currentTarget.cloneNode(true) as HTMLElement;
