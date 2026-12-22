@@ -316,6 +316,91 @@ const nodeOffset = [
   { type: "INPUT", outputs: { y1: -10, x1: 40 } },
 ];
 
+interface CircuitComponentProps {
+  item: any;
+  onToggleInput: (id: string) => void;
+  onDelete: (event: React.MouseEvent<HTMLImageElement>) => void;
+  onHover: (type: string) => void;
+  onLeave: () => void;
+  onDragStart: (
+    event: React.DragEvent<HTMLElement>,
+    src: string,
+    id: string,
+    type: string
+  ) => void;
+}
+
+// A placed circuit component and its label. Defined at module level so React
+// keeps the same component type between renders instead of remounting every
+// gate each time Play re-renders.
+const CircuitComponent = ({
+  item,
+  onToggleInput,
+  onDelete,
+  onHover,
+  onLeave,
+  onDragStart,
+}: CircuitComponentProps) => {
+  const updateXarrow = useXarrow();
+
+  const imgSrc =
+    item.type === "LED" && item.outputHigh ? ImageList[6].src : item.src;
+
+  // Labels for example circuits.
+  const labelXOffset =
+    item.type === "INPUT"
+      ? item.x - 65 - item.label?.length * 8.5
+      : item.x + 60;
+  const labelVisible = item.label?.length > 0;
+
+  return (
+    <>
+      <img
+        id={item.id}
+        className="compo"
+        src={imgSrc}
+        style={{
+          position: "fixed",
+          height: "50px",
+          left: item.x - 50,
+          top: item.y - 25,
+          cursor: "move",
+          zIndex: 5,
+        }}
+        onDragStart={(event) => onDragStart(event, imgSrc, item.id, item.type)}
+        onDragEnd={() => {
+          setTimeout(() => {
+            updateXarrow();
+          }, 500);
+        }}
+        onClick={
+          item.type === "INPUT" ? () => onToggleInput(item.id) : undefined
+        }
+        onAuxClick={onDelete}
+        onMouseEnter={() => onHover(item.type)}
+        onMouseLeave={onLeave}
+      />
+      {labelVisible ? (
+        <div
+          style={{
+            position: "fixed",
+            left: labelXOffset,
+            top: item.y - 14,
+            fontWeight: "bold",
+            fontSize: "larger",
+            textAlign: "right",
+            border: "2px solid black",
+            borderRadius: "5px",
+            padding: "2px",
+            background: "white",
+          }}
+          dangerouslySetInnerHTML={{ __html: item.label }}
+        ></div>
+      ) : null}
+    </>
+  );
+};
+
 interface Props {
   circuit?: CircuitItem[];
   arrows?: ArrowItem[];
@@ -854,10 +939,6 @@ const Play: React.FC<Props> = (props) => {
     }
   };
 
-  interface CircuitComponentProps {
-    id: string;
-  }
-
   // Delete selected circuit component.
   const handleDeleteComponent = (event: React.MouseEvent<HTMLImageElement>) => {
     event.preventDefault();
@@ -875,100 +956,6 @@ const Play: React.FC<Props> = (props) => {
       setArrows(arrowsToKeep);
       setCircuit(circuitToKeep);
     }
-  };
-
-  // Circuit "componenent" component. Also handles arrow updates when components are moved.
-  const CircuitComponent: React.FunctionComponent<CircuitComponentProps> = ({
-    id,
-  }) => {
-    const updateXarrow = useXarrow();
-
-    const foundItem = circuit.find((item) => item.id === id);
-
-    let imgSrc = foundItem.src;
-    if (foundItem.type === "LED" && foundItem.outputHigh) {
-      imgSrc = ImageList[6].src;
-    }
-
-    const inputSwap = (id: string) => {
-      if (running) {
-        setTimeout(() => {
-          () => setRunning(false);
-        }, 500);
-
-        switchInput(foundItem.id);
-        setTimeout(() => {
-          () => setRunning(true);
-        }, 500);
-      } else {
-        switchInput(foundItem.id);
-      }
-    };
-
-    // Labels for example circuits.
-    const labelXOffset =
-      foundItem.type === "INPUT"
-        ? foundItem.x - 65 - foundItem.label?.length * 8.5
-        : foundItem.x + 60;
-
-    let labelVisible =
-      foundItem.type === "INPUT" || foundItem.type === "LED" ? true : false;
-
-    labelVisible = foundItem.label?.length > 0 ? true : false;
-
-    return (
-      <>
-        <img
-          id={id}
-          className="compo"
-          src={imgSrc}
-          style={{
-            position: "fixed",
-            height: "50px",
-            left: foundItem.x - 50,
-            top: foundItem.y - 25,
-            cursor: "move",
-            zIndex: 5,
-          }}
-          onDrag={() => {
-            updateXarrow;
-          }}
-          onDragStart={(event) => {
-            dragStartHandler(event, imgSrc, id, foundItem.type);
-          }}
-          onDragEnd={() => {
-            setTimeout(() => {
-              updateXarrow();
-            }, 500);
-          }}
-          onClick={
-            foundItem.type === "INPUT"
-              ? () => inputSwap(foundItem.id)
-              : () => {}
-          }
-          onAuxClick={handleDeleteComponent}
-          onMouseEnter={() => handleMouseEnter(foundItem.type)}
-          onMouseLeave={handleMouseLeave}
-        />
-        {labelVisible ? (
-          <div
-            style={{
-              position: "fixed",
-              left: labelXOffset,
-              top: foundItem.y - 14,
-              fontWeight: "bold",
-              fontSize: "larger",
-              textAlign: "right",
-              border: "2px solid black",
-              borderRadius: "5px",
-              padding: "2px",
-              background: "white",
-            }}
-            dangerouslySetInnerHTML={{ __html: foundItem.label }}
-          ></div>
-        ) : null}
-      </>
-    );
   };
 
   // For hiding and showing the help window.
@@ -1321,7 +1308,14 @@ const Play: React.FC<Props> = (props) => {
           <Xwrapper>
             {circuit.map((item, index) => (
               <div id={item.id} key={item.id + "div"}>
-                <CircuitComponent id={item.id} key={item.id} />
+                <CircuitComponent
+                  item={item}
+                  onToggleInput={switchInput}
+                  onDelete={handleDeleteComponent}
+                  onHover={handleMouseEnter}
+                  onLeave={handleMouseLeave}
+                  onDragStart={dragStartHandler}
+                />
                 {setupNodes(item.type, item.id, [item.x, item.y])}
               </div>
             ))}
