@@ -15,7 +15,9 @@ import {
   componentBox,
   compositeSize,
   listPins,
+  previewWires,
   routeWires,
+  WireLayout,
 } from "../wireRouting";
 import {
   CompositeDef,
@@ -548,11 +550,19 @@ const Play: React.FC<Props> = (props) => {
     circuit.map((item) => [item.id, item.type, item.x, item.y, item.composite]),
     arrows.map((arrow) => [arrow.key, arrow.start, arrow.end]),
   ]);
-  const wireLayout = useMemo(
-    () => routeWires(circuit, arrows),
+  // While parts are dragged, wires get a quick, stable preview based on the
+  // last full layout; they're routed properly again once the parts drop.
+  const [moving, setMoving] = useState<Map<string, Point> | null>(null);
+  const lastLayout = useRef<WireLayout | null>(null);
+  const wireLayout = useMemo(() => {
+    if (moving && lastLayout.current) {
+      return previewWires(circuit, arrows, lastLayout.current, moving);
+    }
+    const layout = routeWires(circuit, arrows);
+    lastLayout.current = layout;
+    return layout;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [geometryKey]
-  );
+  }, [geometryKey, moving]);
 
   // Set circuit from example if props are set, and fit it to the screen.
   useEffect(() => {
@@ -891,8 +901,10 @@ const Play: React.FC<Props> = (props) => {
     if (!current.moved && Math.abs(dx) + Math.abs(dy) > 3) {
       current.moved = true;
       // Capture only once it's a drag, so a plain click still reaches the part.
-      if (current.mode === "move")
+      if (current.mode === "move") {
         event.currentTarget.setPointerCapture(event.pointerId);
+        setMoving(current.origins ?? null);
+      }
     }
     if (current.mode === "move") {
       if (!current.moved || !current.origins) return;
@@ -928,6 +940,7 @@ const Play: React.FC<Props> = (props) => {
     setPanning(false);
     if (!current) return;
     if (current.mode === "move") {
+      setMoving(null);
       if (current.moved) {
         suppressClick.current = true;
         setTimeout(() => (suppressClick.current = false), 0);

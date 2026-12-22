@@ -692,3 +692,97 @@ export function routeWires(
 
   return { paths, junctions };
 }
+
+// A cheap layout for while parts are being dragged. Full routing finds a
+// different best path for every small move, so wires would jump about.
+// Instead, wires between parts that aren't moving keep their routes, wires
+// within the moving group move with it, and wires between the two get a
+// simple elbow until the parts are dropped and everything is routed again.
+export function previewWires(
+  components: PlacedComponent[],
+  connections: Connection[],
+  base: WireLayout,
+  // Where each moving part was when the drag started.
+  origins: Map<string, Point>
+): WireLayout {
+  const byId = new Map(components.map((item) => [item.id, item]));
+  const shift = (id: string): Point | undefined => {
+    const origin = origins.get(id);
+    const item = byId.get(id);
+    return origin && item
+      ? { x: item.x - origin.x, y: item.y - origin.y }
+      : undefined;
+  };
+  const paths = new Map<string, Point[]>();
+  // How each signal's wires were placed: kept, shifted together, or redrawn.
+  const netMode = new Map<string, "keep" | "shift" | "redraw">();
+  const mark = (net: string, mode: "keep" | "shift" | "redraw") => {
+    const previous = netMode.get(net);
+    netMode.set(net, previous === undefined || previous === mode ? mode : "redraw");
+  };
+
+  for (const connection of connections) {
+    const [startId, startPin] = splitPinId(connection.start);
+    const [endId, endPin] = splitPinId(connection.end);
+    const startItem = byId.get(startId);
+    const endItem = byId.get(endId);
+    if (!startItem || !endItem) continue;
+    const old = base.paths.get(connection.key);
+    const startShift = shift(startId);
+    const endShift = shift(endId);
+
+    if (old && !startShift && !endShift) {
+      paths.set(connection.key, old);
+      mark(connection.start, "keep");
+      continue;
+    }
+    if (old && startShift && endShift) {
+      paths.set(
+        connection.key,
+        old.map((p) => ({ x: p.x + startShift.x, y: p.y + startShift.y }))
+      );
+      mark(connection.start, "shift");
+      continue;
+    }
+
+    const from = pinPosition(startItem, startPin);
+    const to = pinPosition(endItem, endPin);
+    if (!from || !to) continue;
+    mark(connection.start, "redraw");
+    const outX = Math.max(from.x, componentBox(startItem).right) + STUB;
+    const inX = Math.min(to.x, componentBox(endItem).left) - STUB;
+    if (inX >= outX) {
+      const midX = Math.round((outX + inX) / 2);
+      paths.set(connection.key, [
+        from,
+        { x: midX, y: from.y },
+        { x: midX, y: to.y },
+        to,
+      ]);
+    } else {
+      // The input is behind the output: loop back between the two.
+      const midY = Math.round((from.y + to.y) / 2);
+      paths.set(connection.key, [
+        from,
+        { x: Math.round(outX), y: from.y },
+        { x: Math.round(outX), y: midY },
+        { x: Math.round(inX), y: midY },
+        { x: Math.round(inX), y: to.y },
+        to,
+      ]);
+    }
+  }
+
+  // Keep a signal's junction dots only if all its wires kept their shape.
+  const junctions: WireLayout["junctions"] = [];
+  for (const junction of base.junctions) {
+    const mode = netMode.get(junction.net);
+    if (mode === "keep") junctions.push(junction);
+    else if (mode === "shift") {
+      const delta = shift(splitPinId(junction.net)[0]);
+      if (delta)
+        junctions.push({ ...junction, x: junction.x + delta.x, y: junction.y + delta.y });
+    }
+  }
+  return { paths, junctions };
+}
