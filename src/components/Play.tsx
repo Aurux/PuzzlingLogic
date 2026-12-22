@@ -218,49 +218,66 @@ const TooltipTableData = styled.td`
 const ImageList = [
   {
     name: "Output",
+    type: "LED",
     src: LEDOff,
   },
   {
     name: "Input",
+    type: "INPUT",
     src: SwitchOff,
   },
   {
     name: "AND gate",
+    type: "AND",
     src: ANDGate,
   },
   {
     name: "NOT gate",
+    type: "NOT",
     src: NOTGate,
   },
   {
     name: "OR gate",
+    type: "OR",
     src: ORGate,
   },
   {
     name: "XOR gate",
+    type: "XOR",
     src: XORGate,
   },
   {
     name: "LED-ON",
+    type: "LED",
     src: LEDOn,
   },
   {
     name: "INPUT-ON",
+    type: "INPUT",
     src: SwitchOn,
   },
   {
     name: "NAND gate",
+    type: "NAND",
     src: NANDGate,
   },
   {
     name: "NOR gate",
+    type: "NOR",
     src: NORGate,
   },
   {
     name: "XNOR gate",
+    type: "XNOR",
     src: XNORGate,
   },
 ];
+
+// Custom drag-data keys. The component type travels with the drag so it never
+// has to be guessed from the image URL, whose name carries a build hash.
+const DRAG_SRC = "application/x-puzzling-logic-src";
+const DRAG_TYPE = "application/x-puzzling-logic-type";
+const DRAG_ID = "application/x-puzzling-logic-id";
 
 // Offset map for connection nodes.
 const nodeOffset = [
@@ -336,58 +353,30 @@ const Play: React.FC<Props> = (props) => {
 
   // Triggered when drag starts
   const dragStartHandler = (
-    event: React.DragEvent<HTMLDivElement>,
+    event: React.DragEvent<HTMLElement>,
     data: string,
-    id: string
+    id: string,
+    type: string
   ) => {
-    event.dataTransfer.setData("text", data);
-    event.dataTransfer.setData("id", id);
+    event.dataTransfer.setData(DRAG_SRC, data);
+    event.dataTransfer.setData(DRAG_TYPE, type);
+    event.dataTransfer.setData(DRAG_ID, id);
   };
 
   // Triggered when dropping
   const dropHandler = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     if (!running) {
-      const data = event.dataTransfer.getData("text");
-      const sentID = event.dataTransfer.getData("id");
-      console.log("Item dragged: ", data);
-      console.log("Item dragged: ", sentID);
+      const data = event.dataTransfer.getData(DRAG_SRC);
+      const type = event.dataTransfer.getData(DRAG_TYPE);
+      const sentID = event.dataTransfer.getData(DRAG_ID);
 
       if (event.currentTarget.id === "playArea") {
         const yPos = event.clientY;
         const xPos = event.clientX;
-        let type = "";
-        let isGate = true;
-        if (data.includes("lof") || data.includes("lon")) {
-          type = "LED";
-        }
-        if (data.includes("sof") || data.includes("son")) {
-          type = "INPUT";
-        }
-        if (data.includes("orr")) {
-          type = "OR";
-        }
-        if (data.includes("nan")) {
-          type = "NAND";
-        }
-        if (data.includes("xno")) {
-          type = "XNOR";
-        }
-        if (data.includes("xor")) {
-          type = "XOR";
-        }
-        if (data.includes("not")) {
-          type = "NOT";
-        }
-        if (data.includes("and")) {
-          type = "AND";
-        }
-        if (data.includes("nor")) {
-          type = "NOR";
-        }
-        if (data.includes("github") || data.includes("chip")) {
-          isGate = false;
-        }
+        // Anything not dragged from the toolbox or the canvas (the GitHub
+        // logo, an image from another tab, selected text) has no type.
+        const isGate = nodeOffset.some((offset) => offset.type === type);
 
         const existingItemIndex = circuit.findIndex(
           (item) =>
@@ -945,7 +934,7 @@ const Play: React.FC<Props> = (props) => {
             updateXarrow;
           }}
           onDragStart={(event) => {
-            dragStartHandler(event, imgSrc, id);
+            dragStartHandler(event, imgSrc, id, foundItem.type);
           }}
           onDragEnd={() => {
             setTimeout(() => {
@@ -1317,7 +1306,7 @@ const Play: React.FC<Props> = (props) => {
                     <GateIcon
                       src={item.src}
                       onDragStart={(event) =>
-                        dragStartHandler(event, item.src, "")
+                        dragStartHandler(event, item.src, "", item.type)
                       }
                     />
                   </RightItem>
