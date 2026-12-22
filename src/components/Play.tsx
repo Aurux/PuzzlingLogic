@@ -9,8 +9,11 @@ import MakeComponentDialog, {
   PortDraft,
 } from "./MakeComponentDialog";
 import {
+  BANK_FOOTER,
+  BANK_MAX,
   COMPOSITE_HEADER,
   COMPOSITE_ROW,
+  bankTitle,
   Point,
   componentBox,
   compositeSize,
@@ -22,6 +25,9 @@ import {
 import {
   CompositeDef,
   CompositeInstance,
+  LED_BANK,
+  SWITCH_BANK,
+  bankBitId,
   buildNetlist,
   parsePin,
   pinValue,
@@ -52,6 +58,9 @@ interface BoardItem {
   outputHigh: boolean;
   label?: string;
   composite?: CompositeInstance;
+  // Banks: how many switches or LEDs, and whether each is on.
+  count?: number;
+  bits?: boolean[];
 }
 
 interface Wire {
@@ -205,6 +214,111 @@ const CompositeBox = styled.div`
     padding: 0 12px;
     white-space: nowrap;
   }
+
+  .bank-row {
+    align-items: center;
+    padding: 0 16px;
+    color: #6c757d;
+  }
+
+  .bank-switch {
+    position: relative;
+    width: 34px;
+    height: 16px;
+    padding: 0;
+    border: 2px solid #212529;
+    border-radius: 8px;
+    background: #ced4da;
+    cursor: pointer;
+
+    &::after {
+      content: "";
+      position: absolute;
+      top: 1px;
+      left: 1px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: white;
+      transition: left 0.1s;
+    }
+
+    &.on {
+      background: #25a07f;
+    }
+
+    &.on::after {
+      left: 19px;
+    }
+  }
+
+  .bank-led {
+    width: 16px;
+    height: 16px;
+    border: 2px solid #212529;
+    border-radius: 50%;
+    background: #ced4da;
+
+    &.on {
+      background: #e74c3c;
+      box-shadow: 0 0 8px 2px rgba(231, 76, 60, 0.6);
+    }
+  }
+
+  .bank-footer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: ${BANK_FOOTER}px;
+    margin-top: auto;
+    border-top: 1px solid #adb5bd;
+    color: #495057;
+
+    button {
+      width: 20px;
+      height: 18px;
+      padding: 0;
+      border: none;
+      border-radius: 4px;
+      background: #dee2e6;
+      line-height: 18px;
+      font-weight: 700;
+    }
+
+    button:disabled {
+      opacity: 0.4;
+    }
+  }
+`;
+
+const TextNote = styled.div`
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 2px solid black;
+  border-radius: 5px;
+  background: white;
+  font-weight: bold;
+  font-size: larger;
+  white-space: nowrap;
+  cursor: move;
+`;
+
+const LabelInput = styled.input`
+  position: absolute;
+  z-index: 40;
+  padding: 2px 6px;
+  border: 2px solid #0d6efd;
+  border-radius: 5px;
+  background: white;
+  font-weight: bold;
+  font-size: larger;
+  outline: none;
+  box-shadow: 0 0 0 4px rgba(13, 110, 253, 0.25);
 `;
 
 const Label = styled.div`
@@ -340,7 +454,9 @@ function fitView(
       right,
       box.right + 20 + (item.type === "LED" ? labelWidth : 0)
     );
-    top = Math.min(top, box.top - 20);
+    // Labels of gates, components and banks sit above them.
+    const labelAbove = item.label && !["INPUT", "LED", "TEXT"].includes(item.type);
+    top = Math.min(top, box.top - (labelAbove ? 44 : 20));
     bottom = Math.max(bottom, box.bottom + 20);
   }
   // Feedback wires loop round outside the parts.
@@ -379,10 +495,49 @@ const componentOf = (pinId: string) => parsePin(pinId)?.componentId ?? "";
 
 const byPosition = (a: BoardItem, b: BoardItem) => a.y - b.y || a.x - b.x;
 
+// Where a part's own label goes, in world coordinates: left of a switch,
+// right of an LED, in the title of a bank, and above anything else.
+function labelAnchor(item: BoardItem): {
+  x: number;
+  y: number;
+  align: "left" | "right" | "center";
+} {
+  const box = componentBox(item);
+  switch (item.type) {
+    case "INPUT":
+      return { x: item.x - 62, y: item.y - 14, align: "right" };
+    case "LED":
+      return { x: item.x + 60, y: item.y - 14, align: "left" };
+    case "TEXT":
+      return { x: box.left, y: box.top, align: "left" };
+    default:
+      return { x: (box.left + box.right) / 2, y: box.top - 38, align: "center" };
+  }
+}
+
+const alignTransform = (align: "left" | "right" | "center") =>
+  align === "right"
+    ? "translateX(-100%)"
+    : align === "center"
+    ? "translateX(-50%)"
+    : undefined;
+
+const isBank = (type: string) => type === SWITCH_BANK || type === LED_BANK;
+
+// The number a bank's switches or LEDs make, with the top one as bit 0.
+const bankValue = (bits: boolean[] | undefined) =>
+  (bits ?? []).reduce((sum, bit, k) => sum + (bit ? 2 ** k : 0), 0);
+
 interface BoardPartProps {
   item: BoardItem;
+  // Hidden while its label is being edited.
+  editing: boolean;
   onToggleInput: (id: string) => void;
+  onToggleBit: (id: string, k: number) => void;
+  // Adds or removes switches or LEDs from a bank.
+  onResize: (id: string, change: number) => void;
   onToggleSelected: (id: string) => void;
+  onEditLabel: (id: string) => void;
   onDelete: (id: string) => void;
   onHover: (hovered: Hovered) => void;
   onLeave: () => void;
@@ -392,8 +547,12 @@ interface BoardPartProps {
 // same component type between renders instead of remounting every part.
 const BoardPart = ({
   item,
+  editing,
   onToggleInput,
+  onToggleBit,
+  onResize,
   onToggleSelected,
+  onEditLabel,
   onDelete,
   onHover,
   onLeave,
@@ -406,36 +565,146 @@ const BoardPart = ({
     event.preventDefault();
     if (event.button === 1) onDelete(item.id);
   };
-
-  if (item.composite) {
-    const box = componentBox(item);
-    const { inputs, outputs, defId, name } = item.composite;
-    const rows = Math.max(inputs.length, outputs.length, 1);
-    return (
-      <CompositeBox
+  const handleDoubleClick = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    // Double-clicking a bank's switches or its − and + is just quick clicks.
+    if ((event.target as HTMLElement).closest("button")) return;
+    onEditLabel(item.id);
+  };
+  const common = {
+    className: "board-part",
+    "data-part": item.id,
+    onClick: handleClick,
+    onAuxClick: handleAuxClick,
+    onDoubleClick: handleDoubleClick,
+    onMouseLeave: onLeave,
+  };
+  const box = componentBox(item);
+  const boxStyle = {
+    left: box.left,
+    top: box.top,
+    width: box.right - box.left,
+    height: box.bottom - box.top,
+  };
+  const anchor = labelAnchor(item);
+  // Gates, composites, switches and LEDs show their label beside them.
+  const label =
+    item.label && !editing ? (
+      <Label
         className="board-part"
         data-part={item.id}
         style={{
-          left: box.left,
-          top: box.top,
-          width: box.right - box.left,
-          height: box.bottom - box.top,
+          left: anchor.x,
+          top: anchor.y,
+          transform: alignTransform(anchor.align),
         }}
-        onClick={handleClick}
-        onAuxClick={handleAuxClick}
-        onMouseEnter={() => onHover({ type: item.type, defId })}
-        onMouseLeave={onLeave}
+        onDoubleClick={handleDoubleClick}
       >
-        <div className="box-name" title={name}>
-          {name}
+        {item.label}
+      </Label>
+    ) : null;
+
+  if (item.type === "TEXT") {
+    return editing ? null : (
+      <TextNote
+        {...common}
+        style={boxStyle}
+        onMouseEnter={() => onHover({ type: item.type })}
+        title="Double-click to edit"
+      >
+        {item.label}
+      </TextNote>
+    );
+  }
+
+  if (isBank(item.type)) {
+    const count = item.count ?? 0;
+    const bits = item.bits ?? [];
+    const isSwitches = item.type === SWITCH_BANK;
+    return (
+      <CompositeBox
+        {...common}
+        style={boxStyle}
+        onMouseEnter={() => onHover({ type: item.type })}
+      >
+        <div className="box-name" title="Double-click to rename">
+          {editing ? "\u00a0" : `${bankTitle(item)} = ${bankValue(bits)}`}
         </div>
-        {Array.from({ length: rows }, (_, k) => (
-          <div className="pin-row" key={k}>
-            <span>{inputs[k] ?? ""}</span>
-            <span>{outputs[k] ?? ""}</span>
+        {Array.from({ length: count }, (_, k) => (
+          <div className="pin-row bank-row" key={k}>
+            {isSwitches ? (
+              <>
+                <span className="bit">{k}</span>
+                <button
+                  type="button"
+                  className={bits[k] ? "bank-switch on" : "bank-switch"}
+                  aria-label={`Switch ${k}`}
+                  aria-pressed={Boolean(bits[k])}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleBit(item.id, k);
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <span className={bits[k] ? "bank-led on" : "bank-led"} />
+                <span className="bit">{k}</span>
+              </>
+            )}
           </div>
         ))}
+        <div className="bank-footer">
+          <button
+            type="button"
+            aria-label="Fewer"
+            disabled={count <= 1}
+            onClick={(event) => {
+              event.stopPropagation();
+              onResize(item.id, -1);
+            }}
+          >
+            −
+          </button>
+          <span>{count}</span>
+          <button
+            type="button"
+            aria-label="More"
+            disabled={count >= BANK_MAX}
+            onClick={(event) => {
+              event.stopPropagation();
+              onResize(item.id, 1);
+            }}
+          >
+            +
+          </button>
+        </div>
       </CompositeBox>
+    );
+  }
+
+  if (item.composite) {
+    const { inputs, outputs, defId, name } = item.composite;
+    const rows = Math.max(inputs.length, outputs.length, 1);
+    return (
+      <>
+        <CompositeBox
+          {...common}
+          style={boxStyle}
+          onMouseEnter={() => onHover({ type: item.type, defId })}
+        >
+          <div className="box-name" title={name}>
+            {name}
+          </div>
+          {Array.from({ length: rows }, (_, k) => (
+            <div className="pin-row" key={k}>
+              <span>{inputs[k] ?? ""}</span>
+              <span>{outputs[k] ?? ""}</span>
+            </div>
+          ))}
+        </CompositeBox>
+        {label}
+      </>
     );
   }
 
@@ -447,11 +716,10 @@ const BoardPart = ({
   return (
     <>
       <img
+        {...common}
         id={item.id}
-        className="board-part"
         src={icon}
         alt={PART_BY_TYPE.get(item.type)?.name ?? item.type}
-        data-part={item.id}
         draggable={false}
         style={{
           position: "absolute",
@@ -461,26 +729,49 @@ const BoardPart = ({
           cursor: item.type === "INPUT" ? "pointer" : "move",
           zIndex: 5,
         }}
-        onClick={handleClick}
-        onAuxClick={handleAuxClick}
         onMouseEnter={() => onHover({ type: item.type })}
-        onMouseLeave={onLeave}
       />
-      {item.label ? (
-        <Label
-          className="board-part"
-          data-part={item.id}
-          style={{
-            // A switch's label sits to its left, right-aligned against it.
-            left: item.type === "INPUT" ? item.x - 62 : item.x + 60,
-            transform: item.type === "INPUT" ? "translateX(-100%)" : undefined,
-            top: item.y - 14,
-          }}
-        >
-          {item.label}
-        </Label>
-      ) : null}
+      {label}
     </>
+  );
+};
+
+// Edits a part's label in place. Enter or clicking away saves; Escape
+// cancels.
+const LabelEditor = ({
+  item,
+  onDone,
+}: {
+  item: BoardItem;
+  onDone: (text: string | null) => void;
+}) => {
+  const [text, setText] = useState(item.label ?? "");
+  const anchor = isBank(item.type)
+    ? (() => {
+        const box = componentBox(item);
+        return { x: (box.left + box.right) / 2, y: box.top - 2, align: "center" as const };
+      })()
+    : labelAnchor(item);
+  return (
+    <LabelInput
+      autoFocus
+      value={text}
+      maxLength={40}
+      placeholder={item.type === "TEXT" ? "Text" : "Label"}
+      size={Math.max(6, text.length + 1)}
+      style={{
+        left: anchor.x,
+        top: anchor.y,
+        transform: alignTransform(anchor.align),
+      }}
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setText(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onDone(text);
+        else if (event.key === "Escape") onDone(null);
+      }}
+      onBlur={() => onDone(text)}
+    />
   );
 };
 
@@ -502,6 +793,8 @@ const Play: React.FC<Props> = (props) => {
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [panning, setPanning] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // The part whose label is being edited.
+  const [editing, setEditing] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{
     x0: number;
     y0: number;
@@ -545,7 +838,12 @@ const Play: React.FC<Props> = (props) => {
   // The flattened circuit only changes when parts or wires do, not on every
   // tick, so it's rebuilt only then.
   const structureKey = JSON.stringify([
-    circuit.map((item) => [item.id, item.type, item.composite?.defId ?? ""]),
+    circuit.map((item) => [
+      item.id,
+      item.type,
+      item.composite?.defId ?? "",
+      item.count ?? 0,
+    ]),
     arrows.map((arrow) => [arrow.start, arrow.end]),
   ]);
   const netlist = useMemo(
@@ -562,7 +860,16 @@ const Play: React.FC<Props> = (props) => {
   // Wire routes depend only on where parts are and what connects to what,
   // not on signal state, so they're recomputed only when that changes.
   const geometryKey = JSON.stringify([
-    circuit.map((item) => [item.id, item.type, item.x, item.y, item.composite]),
+    circuit.map((item) => [
+      item.id,
+      item.type,
+      item.x,
+      item.y,
+      item.composite,
+      item.count,
+      // A text label's size, and so the room wires leave it, depends on it.
+      item.type === "TEXT" ? item.label : "",
+    ]),
     arrows.map((arrow) => [arrow.key, arrow.start, arrow.end]),
   ]);
   // While parts are dragged, wires get a quick, stable preview based on the
@@ -660,17 +967,27 @@ const Play: React.FC<Props> = (props) => {
   function simLogic() {
     const net = netlistRef.current;
     const signals = signalsRef.current;
-    const switches = new Map(
-      circuitRef.current
-        .filter((item) => item.type === "INPUT")
-        .map((item) => [item.id, item.outputHigh])
-    );
+    const switches = new Map<string, boolean>();
+    for (const item of circuitRef.current) {
+      if (item.type === "INPUT") switches.set(item.id, item.outputHigh);
+      if (item.type === SWITCH_BANK) {
+        item.bits?.forEach((bit, k) => switches.set(bankBitId(item.id, k), bit));
+      }
+    }
     step(net, signals, (id) => switches.get(id) ?? false);
 
     // Write back only LED states and wire signals, so anything changed since
     // this tick read the state (a part moved, an input toggled) is kept.
     setCircuit((previous) =>
       previous.map((item) => {
+        if (item.type === LED_BANK) {
+          const bits = Array.from({ length: item.count ?? 0 }, (_, k) =>
+            pinValue(net, signals, net.resolve(`${item.id}-input${k}`))
+          );
+          return bits.join() === (item.bits ?? []).join()
+            ? item
+            : { ...item, bits };
+        }
         if (item.type !== "LED") return item;
         const on = pinValue(net, signals, `${item.id}-input0`);
         return on === item.outputHigh ? item : { ...item, outputHigh: on };
@@ -737,6 +1054,18 @@ const Play: React.FC<Props> = (props) => {
           },
         },
       ]);
+    } else if (isBank(type)) {
+      const count = 4;
+      setCircuit((previous) => [
+        ...previous,
+        { id, type, x, y, outputHigh: false, count, bits: Array(count).fill(false) },
+      ]);
+    } else if (type === "TEXT") {
+      setCircuit((previous) => [
+        ...previous,
+        { id, type, x, y, outputHigh: false, label: "Label" },
+      ]);
+      setEditing(id);
     } else {
       setCircuit((previous) => [
         ...previous,
@@ -812,6 +1141,68 @@ const Play: React.FC<Props> = (props) => {
     );
   };
 
+  const toggleBit = (id: string, k: number) => {
+    if (suppressClick.current) return;
+    setCircuit((previous) =>
+      previous.map((item) =>
+        item.id === id && item.bits
+          ? { ...item, bits: item.bits.map((bit, i) => (i === k ? !bit : bit)) }
+          : item
+      )
+    );
+  };
+
+  // Changes how many switches or LEDs a bank has. Wires to ones that are
+  // removed go with them.
+  const resizeBank = (id: string, change: number) => {
+    setCircuit((previous) =>
+      previous.map((item) => {
+        if (item.id !== id) return item;
+        const n = Math.min(BANK_MAX, Math.max(1, (item.count ?? 0) + change));
+        return {
+          ...item,
+          count: n,
+          bits: Array.from({ length: n }, (_, k) => item.bits?.[k] ?? false),
+        };
+      })
+    );
+  };
+
+  // Wires to pins that no longer exist (a bank made smaller) go too.
+  useEffect(() => {
+    const byId = new Map(circuit.map((item) => [item.id, item]));
+    const exists = (pin: string) => {
+      const parsed = parsePin(pin);
+      const item = parsed && byId.get(parsed.componentId);
+      return Boolean(
+        item && (!isBank(item.type) || parsed.index < (item.count ?? 0))
+      );
+    };
+    if (arrows.some((arrow) => !exists(arrow.start) || !exists(arrow.end))) {
+      setArrows((previous) =>
+        previous.filter((arrow) => exists(arrow.start) && exists(arrow.end))
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [structureKey]);
+
+  // Saves an edited label; null cancels. An emptied text label is removed.
+  const finishLabel = (id: string, text: string | null) => {
+    setEditing(null);
+    if (text === null) return;
+    const value = text.trim();
+    const item = circuit.find((part) => part.id === id);
+    if (item?.type === "TEXT" && value === "") {
+      removeComponents(new Set([id]));
+      return;
+    }
+    setCircuit((previous) =>
+      previous.map((part) =>
+        part.id === id ? { ...part, label: value || undefined } : part
+      )
+    );
+  };
+
   // ---- Wiring
 
   // Called when the user starts dragging from an output node.
@@ -873,7 +1264,7 @@ const Play: React.FC<Props> = (props) => {
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (event.button !== 0) return;
-    if (target.closest("button, .selection-bar")) return;
+    if (target.closest("button, input, .selection-bar")) return;
     const part = target.closest<HTMLElement>("[data-part]");
     if (part) {
       // Dragging a part moves it, or the whole selection if it's selected.
@@ -1021,18 +1412,23 @@ const Play: React.FC<Props> = (props) => {
   // ---- Composite components
 
   const selectedItems = circuit.filter((item) => selected.has(item.id));
-  const toPort = (item: BoardItem): PortDraft => ({
-    componentId: item.id,
-    label: item.label ?? "",
-  });
+  // A switch or LED is one pin; a bank is one pin per switch or LED, labelled
+  // with the bank's name and the bit number.
+  const toPorts = (item: BoardItem): PortDraft[] =>
+    isBank(item.type)
+      ? Array.from({ length: item.count ?? 0 }, (_, k) => ({
+          componentId: bankBitId(item.id, k),
+          label: item.label ? `${item.label}${k}` : "",
+        }))
+      : [{ componentId: item.id, label: item.label ?? "" }];
   const portInputs = selectedItems
-    .filter((item) => item.type === "INPUT")
+    .filter((item) => item.type === "INPUT" || item.type === SWITCH_BANK)
     .sort(byPosition)
-    .map(toPort);
+    .flatMap(toPorts);
   const portOutputs = selectedItems
-    .filter((item) => item.type === "LED")
+    .filter((item) => item.type === "LED" || item.type === LED_BANK)
     .sort(byPosition)
-    .map(toPort);
+    .flatMap(toPorts);
 
   const createComponent = (result: MakeComponentResult) => {
     const ids = new Set(selectedItems.map((item) => item.id));
@@ -1042,7 +1438,7 @@ const Play: React.FC<Props> = (props) => {
       inputs: result.inputs,
       outputs: result.outputs,
       components: selectedItems.map(
-        ({ id, type, x, y, outputHigh, label, composite }) => ({
+        ({ id, type, x, y, outputHigh, label, composite, count }) => ({
           id,
           type,
           x,
@@ -1050,6 +1446,7 @@ const Play: React.FC<Props> = (props) => {
           outputHigh,
           label,
           composite,
+          count,
         })
       ),
       wires: arrows
@@ -1214,13 +1611,23 @@ const Play: React.FC<Props> = (props) => {
               <div key={item.id}>
                 <BoardPart
                   item={item}
+                  editing={editing === item.id}
                   onToggleInput={switchInput}
+                  onToggleBit={toggleBit}
+                  onResize={resizeBank}
                   onToggleSelected={toggleSelected}
+                  onEditLabel={setEditing}
                   onDelete={(id) => removeComponents(new Set([id]))}
                   onHover={setHovered}
                   onLeave={() => setHovered(null)}
                 />
                 {renderPins(item)}
+                {editing === item.id && (
+                  <LabelEditor
+                    item={item}
+                    onDone={(text) => finishLabel(item.id, text)}
+                  />
+                )}
               </div>
             ))}
             <Wires>
@@ -1396,10 +1803,25 @@ const Play: React.FC<Props> = (props) => {
               <b>Making your own components.</b>
               <br />
               Shift + drag around a circuit to select it (Shift + click adds
-              or removes single parts), then choose Make component. Its Input
-              switches become the component's inputs and its Output LEDs its
-              outputs. It then appears under My components in the toolbox,
-              ready to use like any other part.
+              or removes single parts), then choose Make component. Its
+              switches and switch banks become the component's inputs and its
+              LEDs and LED banks its outputs. It then appears under My
+              components in the toolbox, ready to use like any other part.
+            </div>
+            <div>
+              <b>Banks.</b>
+              <br />
+              A switch bank or LED bank is a row of switches or LEDs. Use − and
+              + at the bottom to change how many there are. The title shows the
+              binary number they make, with the top one as bit 0.
+            </div>
+            <div>
+              <b>Labels.</b>
+              <br />
+              Double-click any part to give it a label that moves with it, or
+              add a Text label from the toolbox to put a note anywhere.
+              Double-click a label to change it; clearing a Text label's text
+              removes it.
             </div>
             <div>
               <b>Moving around the board.</b>

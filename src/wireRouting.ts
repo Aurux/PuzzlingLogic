@@ -24,6 +24,9 @@ export interface PlacedComponent {
   y: number;
   // Set for composite components: their name and pin labels.
   composite?: { name: string; inputs: string[]; outputs: string[] };
+  // How many switches or LEDs a bank has.
+  count?: number;
+  label?: string;
 }
 
 export interface Connection {
@@ -122,10 +125,43 @@ const SAME_NET_FACTOR = 0.2;
 export const COMPOSITE_HEADER = 26;
 export const COMPOSITE_ROW = 24;
 
+// Banks are drawn the same way, with a row for each switch or LED and a
+// footer to change how many there are.
+export const BANK_FOOTER = 24;
+export const BANK_MAX = 16;
+
+export function bankTitle(item: { type: string; label?: string }) {
+  return item.label || (item.type === "SWITCH_BANK" ? "Switches" : "LEDs");
+}
+
+// Text labels are sized to their text.
+export function textWidth(text: string) {
+  return Math.round(Math.max(40, 18 + 10.5 * text.length));
+}
+
+// The box layout of a part drawn as a box, or undefined for one drawn from
+// an icon.
+export function boxShape(item: PlacedComponent):
+  | { name: string; inputs: string[]; outputs: string[]; footer: number }
+  | undefined {
+  if (item.composite) return { ...item.composite, footer: 0 };
+  if (item.type === "SWITCH_BANK" || item.type === "LED_BANK") {
+    const count = item.count ?? 0;
+    // Room for the title and the largest value it can show.
+    const name = `${bankTitle(item)} = ${2 ** count - 1}`;
+    const pins = Array.from({ length: count }, () => "00");
+    return item.type === "SWITCH_BANK"
+      ? { name, inputs: [], outputs: pins, footer: BANK_FOOTER }
+      : { name, inputs: pins, outputs: [], footer: BANK_FOOTER };
+  }
+  return undefined;
+}
+
 export function compositeSize(composite: {
   name: string;
   inputs: string[];
   outputs: string[];
+  footer?: number;
 }) {
   const rows = Math.max(composite.inputs.length, composite.outputs.length, 1);
   const longest = (labels: string[]) =>
@@ -137,12 +173,24 @@ export function compositeSize(composite: {
       28 + 8.5 * composite.name.length
     )
   );
-  return { width, height: COMPOSITE_HEADER + rows * COMPOSITE_ROW + 4 };
+  return {
+    width,
+    height: COMPOSITE_HEADER + rows * COMPOSITE_ROW + 4 + (composite.footer ?? 0),
+  };
 }
 
 export function componentBox(item: PlacedComponent): Rect {
-  if (item.composite) {
-    const size = compositeSize(item.composite);
+  if (item.type === "TEXT") {
+    return {
+      left: item.x - 50,
+      top: item.y - 16,
+      right: item.x - 50 + textWidth(item.label ?? ""),
+      bottom: item.y + 16,
+    };
+  }
+  const shape = boxShape(item);
+  if (shape) {
+    const size = compositeSize(shape);
     return {
       left: item.x - 50,
       top: item.y - COMPONENT_HEIGHT / 2,
@@ -164,12 +212,12 @@ export function pinPosition(
   item: PlacedComponent,
   pin: string
 ): Point | undefined {
-  if (item.composite) {
+  const shape = boxShape(item);
+  if (shape) {
     const match = /^(input|output)(\d+)$/.exec(pin);
     if (!match) return undefined;
     const k = Number(match[2]);
-    const labels =
-      match[1] === "input" ? item.composite.inputs : item.composite.outputs;
+    const labels = match[1] === "input" ? shape.inputs : shape.outputs;
     if (k >= labels.length) return undefined;
     const box = componentBox(item);
     return {
@@ -206,10 +254,11 @@ export function listPins(
   item: PlacedComponent
 ): { name: string; kind: "input" | "output"; x: number; y: number }[] {
   const names: string[] = [];
-  if (item.composite) {
-    item.composite.inputs.forEach((_, k) => names.push(`input${k}`));
-    item.composite.outputs.forEach((_, k) => names.push(`output${k}`));
-  } else {
+  const shape = boxShape(item);
+  if (shape) {
+    shape.inputs.forEach((_, k) => names.push(`input${k}`));
+    shape.outputs.forEach((_, k) => names.push(`output${k}`));
+  } else if (item.type !== "TEXT") {
     names.push("input0", "input1", "output0");
   }
   const pins = [];

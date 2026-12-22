@@ -394,6 +394,13 @@ const Toolbox = ({
           )}
         </Grid>
 
+        <SectionTitle>Labels</SectionTitle>
+        <Grid>
+          {PARTS.filter((part) => part.group === "note").map((part) =>
+            partTile(part.type)
+          )}
+        </Grid>
+
         <SectionTitle>My components</SectionTitle>
         {defs.length === 0 ? (
           <Hint>

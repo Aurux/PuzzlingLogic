@@ -24,7 +24,15 @@ export interface CircuitComponentData {
   type: string;
   outputHigh?: boolean;
   composite?: CompositeInstance;
+  // How many switches or LEDs a bank has.
+  count?: number;
 }
+
+// Banks hold a row of switches or LEDs. Each one simulates as its own INPUT
+// or LED, with an id made from the bank's id and its position.
+export const SWITCH_BANK = "SWITCH_BANK";
+export const LED_BANK = "LED_BANK";
+export const bankBitId = (bankId: string, k: number) => `${bankId}#${k}`;
 
 export interface WireData {
   start: string;
@@ -134,6 +142,22 @@ export function buildNetlist(
           },
           depth + 1
         );
+      } else if (item.type === SWITCH_BANK || item.type === LED_BANK) {
+        const isSwitches = item.type === SWITCH_BANK;
+        for (let k = 0; k < (item.count ?? 0); k++) {
+          const bit = bankBitId(item.id, k);
+          const isPort = isSwitches
+            ? ports?.inputs.has(bit)
+            : ports?.outputs.has(bit);
+          flat.push({
+            id: prefix + bit,
+            type: isPort ? "BUF" : isSwitches ? "INPUT" : "LED",
+          });
+          if (isSwitches) alias.set(`${id}-output${k}`, `${prefix}${bit}-output0`);
+          else alias.set(`${id}-input${k}`, `${prefix}${bit}-input0`);
+        }
+      } else if (item.type === "TEXT") {
+        // A label on the board; nothing to simulate.
       } else if (
         ports &&
         ((item.type === "INPUT" && ports.inputs.has(item.id)) ||

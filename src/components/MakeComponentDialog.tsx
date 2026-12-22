@@ -137,9 +137,10 @@ const MakeComponentDialog = ({
         </h2>
         <p className="text-muted small">
           The {partCount} selected parts become one reusable part. Its inputs
-          are the <b>Input</b> switches in the selection and its outputs are
-          the <b>Output</b> LEDs, both in top-to-bottom order. Wires to parts
-          outside the selection aren't included.
+          are the <b>Input</b> switches and switch banks in the selection and
+          its outputs are the <b>Output</b> LEDs and LED banks, both in
+          top-to-bottom order, with one pin for each switch or LED in a bank.
+          Wires to parts outside the selection aren't included.
         </p>
 
         <label className="form-label fw-semibold" htmlFor="component-name">
