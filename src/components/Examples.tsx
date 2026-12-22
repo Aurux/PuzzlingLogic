@@ -1,4 +1,3 @@
-import React, { useEffect, useState } from "react";
 import styled from "styled-components";
 
 // Circuit images
@@ -23,11 +22,14 @@ import XNORGate from "/src/assets/gates/xno.png";
 
 // Style
 const Wrapper = styled.div`
-padding 4em 0.5em 0.5em 0.5em;
-background: #25a07f;
-height: 100vh;
-display: flex;
-justify-content:center;
+  /* Clears the fixed navbar. */
+  padding: 64px 8px 16px 8px;
+  background: #25a07f;
+  min-height: 100vh;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: flex-start;
 `;
 
 const CardDiv = styled.div`
@@ -45,10 +47,6 @@ const CardDiv = styled.div`
   }
 `;
 
-const LearnLink = styled.a`
-  text-decoration: none;
-`;
-
 export interface CircuitItem {
   id: string;
   type: string;
@@ -57,6 +55,7 @@ export interface CircuitItem {
   y: number;
   addedToPlayArea: boolean;
   outputHigh: boolean;
+  label?: string;
 }
 
 export interface ArrowItem {
@@ -71,45 +70,15 @@ interface Props {
 }
 
 const Examples = ({ importContent }: Props) => {
-  const [windowSize, setWindowSize] = useState<{
-    width: number;
-    height: number;
-  }>({
-    width: window.innerWidth,
-    height: window.innerHeight,
-  });
-
-  // Get window size
-  useEffect(() => {
-    function handleResize() {
-      setWindowSize({
-        width: window.innerWidth,
-        height: window.innerHeight,
-      });
-    }
-
-    window.addEventListener("resize", handleResize);
-    handleResize();
-
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
-
-  // Scale coordinates based on window size
-  function scaleHeight(height: number) {
-    return (height / 965) * windowSize.height;
-  }
-  function scaleWidth(width: number) {
-    return (width / 1920) * windowSize.width;
-  }
-
-  // Example circuit/arrow objects
+  // Example circuits, in the play area's world coordinates. Play zooms the
+  // view to fit them, so they keep their layout on any screen size.
   const OssCirc = [
     {
       id: "5fecb288-2e0d-4e85-acab-848351f54f07",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(854),
-      y: scaleHeight(404),
+      x: 854,
+      y: 404,
       addedToPlayArea: true,
       outputHigh: true,
       label: "",
@@ -118,8 +87,8 @@ const Examples = ({ importContent }: Props) => {
       id: "ea3e6222-ae9d-4bb2-9c9c-1e288baec430",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(1000),
-      y: scaleHeight(461),
+      x: 1000,
+      y: 461,
       addedToPlayArea: true,
       outputHigh: true,
       label: "",
@@ -128,8 +97,8 @@ const Examples = ({ importContent }: Props) => {
       id: "892fe9ec-bd10-47a2-9f5c-e83dd6ce1b3b",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(1127),
-      y: scaleHeight(523),
+      x: 1127,
+      y: 523,
       addedToPlayArea: true,
       outputHigh: true,
       label: "",
@@ -138,8 +107,8 @@ const Examples = ({ importContent }: Props) => {
       id: "ba4dd108-3183-4780-af4d-a3d46cbea772",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1370),
-      y: scaleHeight(531),
+      x: 1370,
+      y: 531,
       addedToPlayArea: true,
       outputHigh: false,
       label: "Output Signal",
@@ -178,8 +147,8 @@ const Examples = ({ importContent }: Props) => {
       id: "7e6a2677-b946-42e8-bb7e-c8b39b5cd436",
       type: "NOR",
       src: NORGate,
-      x: scaleWidth(962),
-      y: scaleHeight(392),
+      x: 962,
+      y: 392,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -187,8 +156,8 @@ const Examples = ({ importContent }: Props) => {
       id: "b029396f-82b3-418f-a0be-c823b5beb3fd",
       type: "NOR",
       src: NORGate,
-      x: scaleWidth(940),
-      y: scaleHeight(515),
+      x: 940,
+      y: 515,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -196,8 +165,8 @@ const Examples = ({ importContent }: Props) => {
       id: "0993bf4a-2580-487d-bd28-2dfc095a89da",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1199),
-      y: scaleHeight(388),
+      x: 1199,
+      y: 388,
       addedToPlayArea: true,
       outputHigh: false,
       label: "Q",
@@ -206,8 +175,8 @@ const Examples = ({ importContent }: Props) => {
       id: "c78954e0-5580-410d-87ea-e0f6b83f7311",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1201),
-      y: scaleHeight(510),
+      x: 1201,
+      y: 510,
       addedToPlayArea: true,
       outputHigh: false,
       label: "Q&#772;",
@@ -216,8 +185,8 @@ const Examples = ({ importContent }: Props) => {
       id: "b0ab3c36-1398-4c1a-b99c-1422422f9aaa",
       type: "INPUT",
       src: SwitchOff,
-      x: scaleWidth(738),
-      y: scaleHeight(379),
+      x: 738,
+      y: 379,
       addedToPlayArea: true,
       outputHigh: false,
       label: "R",
@@ -226,8 +195,8 @@ const Examples = ({ importContent }: Props) => {
       id: "01ef208c-1526-47ec-ac3e-64e23ae5eadb",
       type: "INPUT",
       src: SwitchOff,
-      x: scaleWidth(741),
-      y: scaleHeight(538),
+      x: 741,
+      y: 538,
       addedToPlayArea: true,
       outputHigh: false,
       label: "S",
@@ -278,8 +247,8 @@ const Examples = ({ importContent }: Props) => {
       id: "25086aea-8bec-44f6-84bb-839b34e4aae7",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(517),
-      y: scaleHeight(384),
+      x: 517,
+      y: 384,
       addedToPlayArea: true,
       outputHigh: true,
     },
@@ -287,8 +256,8 @@ const Examples = ({ importContent }: Props) => {
       id: "452d81b6-de29-4bac-93e6-8e2674d13c51",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(623),
-      y: scaleHeight(439),
+      x: 623,
+      y: 439,
       addedToPlayArea: true,
       outputHigh: true,
     },
@@ -296,8 +265,8 @@ const Examples = ({ importContent }: Props) => {
       id: "961b9d81-f03d-467a-8287-f37dbfc2d72d",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(724),
-      y: scaleHeight(486),
+      x: 724,
+      y: 486,
       addedToPlayArea: true,
       outputHigh: true,
     },
@@ -305,8 +274,8 @@ const Examples = ({ importContent }: Props) => {
       id: "8b555d66-5ca5-49fe-8364-50c10fa0fe65",
       type: "INPUT",
       src: SwitchOff,
-      x: scaleWidth(723),
-      y: scaleHeight(597),
+      x: 723,
+      y: 597,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -314,8 +283,8 @@ const Examples = ({ importContent }: Props) => {
       id: "c82696c7-4383-4c19-b1a3-3b9efa186927",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1420),
-      y: scaleHeight(424),
+      x: 1420,
+      y: 424,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -323,8 +292,8 @@ const Examples = ({ importContent }: Props) => {
       id: "a2faa1f1-4d9c-4189-b148-9e0cb5043514",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1421),
-      y: scaleHeight(528),
+      x: 1421,
+      y: 528,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -332,8 +301,8 @@ const Examples = ({ importContent }: Props) => {
       id: "03841811-06b2-4c4f-8df1-c3ee1e2ed567",
       type: "NOT",
       src: NOTGate,
-      x: scaleWidth(898),
-      y: scaleHeight(410),
+      x: 898,
+      y: 410,
       addedToPlayArea: true,
       outputHigh: true,
     },
@@ -341,8 +310,8 @@ const Examples = ({ importContent }: Props) => {
       id: "c0abd5c4-9fc3-4346-ae18-35fe36d0dcfa",
       type: "AND",
       src: ANDGate,
-      x: scaleWidth(1030),
-      y: scaleHeight(421),
+      x: 1030,
+      y: 421,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -350,8 +319,8 @@ const Examples = ({ importContent }: Props) => {
       id: "9ee39945-cd86-444b-a5ca-997faf7f1887",
       type: "AND",
       src: ANDGate,
-      x: scaleWidth(1030),
-      y: scaleHeight(546),
+      x: 1030,
+      y: 546,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -359,8 +328,8 @@ const Examples = ({ importContent }: Props) => {
       id: "67a08a32-081d-4459-8688-26aaa1ca8b89",
       type: "NOR",
       src: NORGate,
-      x: scaleWidth(1251),
-      y: scaleHeight(432),
+      x: 1251,
+      y: 432,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -368,8 +337,8 @@ const Examples = ({ importContent }: Props) => {
       id: "70897b0b-9b39-45f2-83c1-324603817b70",
       type: "NOR",
       src: NORGate,
-      x: scaleWidth(1203),
-      y: scaleHeight(535),
+      x: 1203,
+      y: 535,
       addedToPlayArea: true,
       outputHigh: false,
     },
@@ -467,8 +436,8 @@ const Examples = ({ importContent }: Props) => {
       id: "306eb09e-9215-447b-82c5-2bc6d4378beb",
       type: "AND",
       src: ANDGate,
-      x: scaleWidth(1021),
-      y: scaleHeight(463),
+      x: 1021,
+      y: 463,
       addedToPlayArea: true,
       outputHigh: false,
       label: "",
@@ -477,8 +446,8 @@ const Examples = ({ importContent }: Props) => {
       id: "591c8611-7c40-4e1f-b604-9f2682c69aec",
       type: "OR",
       src: ORGate,
-      x: scaleWidth(1178),
-      y: scaleHeight(529),
+      x: 1178,
+      y: 529,
       addedToPlayArea: true,
       outputHigh: false,
       label: "",
@@ -487,8 +456,8 @@ const Examples = ({ importContent }: Props) => {
       id: "1b94cf66-8460-4c79-bebb-b73c02e42789",
       type: "AND",
       src: ANDGate,
-      x: scaleWidth(858),
-      y: scaleHeight(573),
+      x: 858,
+      y: 573,
       addedToPlayArea: true,
       outputHigh: false,
       label: "",
@@ -497,8 +466,8 @@ const Examples = ({ importContent }: Props) => {
       id: "147df010-39b5-405e-8d3c-8bc5adf8152b",
       type: "XOR",
       src: XORGate,
-      x: scaleWidth(1131),
-      y: scaleHeight(343),
+      x: 1131,
+      y: 343,
       addedToPlayArea: true,
       outputHigh: false,
       label: "",
@@ -507,8 +476,8 @@ const Examples = ({ importContent }: Props) => {
       id: "88fb4249-954c-40b8-a77f-9dbfc85df310",
       type: "XOR",
       src: XORGate,
-      x: scaleWidth(904),
-      y: scaleHeight(308),
+      x: 904,
+      y: 308,
       addedToPlayArea: true,
       outputHigh: false,
       label: "",
@@ -517,8 +486,8 @@ const Examples = ({ importContent }: Props) => {
       id: "6e534714-b8c3-4036-b7c9-3ff5915e81e5",
       type: "INPUT",
       src: SwitchOff,
-      x: scaleWidth(576),
-      y: scaleHeight(276),
+      x: 576,
+      y: 276,
       addedToPlayArea: true,
       outputHigh: false,
       label: "A",
@@ -527,8 +496,8 @@ const Examples = ({ importContent }: Props) => {
       id: "68046326-4a39-4bf3-bc99-c4d2b79b9ed8",
       type: "INPUT",
       src: SwitchOff,
-      x: scaleWidth(564),
-      y: scaleHeight(439),
+      x: 564,
+      y: 439,
       addedToPlayArea: true,
       outputHigh: false,
       label: "B",
@@ -537,8 +506,8 @@ const Examples = ({ importContent }: Props) => {
       id: "4eb51f19-bb76-4272-95ea-a89bdeed711f",
       type: "INPUT",
       src: SwitchOff,
-      x: scaleWidth(572),
-      y: scaleHeight(531),
+      x: 572,
+      y: 531,
       addedToPlayArea: true,
       outputHigh: false,
       label: "Carry IN",
@@ -547,8 +516,8 @@ const Examples = ({ importContent }: Props) => {
       id: "225f8e21-f08d-46d6-af79-9f273c2698fd",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1370),
-      y: scaleHeight(337),
+      x: 1370,
+      y: 337,
       addedToPlayArea: true,
       outputHigh: false,
       label: "Sum",
@@ -557,8 +526,8 @@ const Examples = ({ importContent }: Props) => {
       id: "dd72de73-3f0b-42b5-9e67-7acda39eedb1",
       type: "LED",
       src: LEDOff,
-      x: scaleWidth(1393),
-      y: scaleHeight(532),
+      x: 1393,
+      y: 532,
       addedToPlayArea: true,
       outputHigh: false,
       label: "Carry OUT",
@@ -673,19 +642,16 @@ const Examples = ({ importContent }: Props) => {
           <div
             className="btn-group"
             role="group"
-            aria-label="Basic outlined example"
+            aria-label="Example actions"
           >
-            <button
-              type="button"
-              className="btn btn-outline-primary btn-outline-primary"
+            <a
+              className="btn btn-outline-primary"
+              href="https://en.wikipedia.org/wiki/Ring_oscillator"
+              target="_blank"
+              rel="noreferrer"
             >
-              <LearnLink
-                href="https://en.wikipedia.org/wiki/Ring_oscillator"
-                target="_blank"
-              >
-                Learn more
-              </LearnLink>
-            </button>
+              Learn more
+            </a>
 
             <button
               type="button"
@@ -708,19 +674,16 @@ const Examples = ({ importContent }: Props) => {
           <div
             className="btn-group"
             role="group"
-            aria-label="Basic outlined example"
+            aria-label="Example actions"
           >
-            <button
-              type="button"
-              className="btn btn-outline-primary btn-outline-primary"
+            <a
+              className="btn btn-outline-primary"
+              href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
+              target="_blank"
+              rel="noreferrer"
             >
-              <LearnLink
-                href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
-                target="_blank"
-              >
-                Learn more
-              </LearnLink>
-            </button>
+              Learn more
+            </a>
 
             <button
               type="button"
@@ -744,19 +707,16 @@ const Examples = ({ importContent }: Props) => {
           <div
             className="btn-group"
             role="group"
-            aria-label="Basic outlined example"
+            aria-label="Example actions"
           >
-            <button
-              type="button"
-              className="btn btn-outline-primary btn-outline-primary"
+            <a
+              className="btn btn-outline-primary"
+              href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
+              target="_blank"
+              rel="noreferrer"
             >
-              <LearnLink
-                href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
-                target="_blank"
-              >
-                Learn more
-              </LearnLink>
-            </button>
+              Learn more
+            </a>
 
             <button
               type="button"
@@ -780,19 +740,16 @@ const Examples = ({ importContent }: Props) => {
           <div
             className="btn-group"
             role="group"
-            aria-label="Basic outlined example"
+            aria-label="Example actions"
           >
-            <button
-              type="button"
-              className="btn btn-outline-primary btn-outline-primary"
+            <a
+              className="btn btn-outline-primary"
+              href="https://www.geeksforgeeks.org/full-adder-in-digital-logic/"
+              target="_blank"
+              rel="noreferrer"
             >
-              <LearnLink
-                href="https://www.geeksforgeeks.org/full-adder-in-digital-logic/"
-                target="_blank"
-              >
-                Learn more
-              </LearnLink>
-            </button>
+              Learn more
+            </a>
 
             <button
               type="button"

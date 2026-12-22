@@ -102,7 +102,18 @@ const MARGIN = 8;
 const STUB = MARGIN + 8;
 // Routing costs, in pixels of wire.
 const BEND_PENALTY = 25;
-const SHARED_SEGMENT_PENALTY = 40;
+// Running alongside a different signal (on the same line or one closer than
+// MIN_GAP): a fixed cost plus a cost per pixel, so long parallel runs are
+// avoided harder than short ones.
+const PARALLEL_PENALTY = 60;
+const PARALLEL_PENALTY_PER_PX = 4;
+// Crossing a different signal at right angles.
+const CROSSING_PENALTY = 15;
+// Touching a different signal where one of the two turns, which would look
+// like the wires are connected.
+const TEE_PENALTY = 400;
+// Reusing a segment of the same signal is cheap, so branches share a trunk.
+const SAME_NET_FACTOR = 0.2;
 
 export function componentBox(item: PlacedComponent): Rect {
   const width = COMPONENT_WIDTH[item.type] ?? 110;
@@ -148,7 +159,7 @@ function splitPinId(pinId: string): [string, string] {
 
 // Minimum spacing between parallel grid lines, so wires on neighbouring
 // lines don't read as one thick line.
-const MIN_GAP = 8;
+const MIN_GAP = 14;
 
 // Builds the grid lines along one axis. Required values (where pins and stubs
 // are) are always kept exactly; other values are dropped when they fall within
@@ -258,19 +269,39 @@ function simplify(points: Point[]): Point[] {
 const DX = [1, -1, 0, 0];
 const DY = [0, 0, 1, -1];
 
-// Routes every connection. Returns the polyline for each connection key;
-// connections whose components or pins don't exist are left out.
+export interface WireLayout {
+  // Polyline for each connection key. Connections whose components or pins
+  // don't exist are left out.
+  paths: Map<string, Point[]>;
+  // Points where a signal splits, so it's clear which wires are connected.
+  // `net` is the output pin id the signal comes from.
+  junctions: { x: number; y: number; net: string }[];
+}
+
+// For each line, the indices of lines closer than MIN_GAP (itself included).
+function nearbyLines(lines: number[]): number[][] {
+  return lines.map((value, i) => {
+    const near = [i];
+    for (let k = i - 1; k >= 0 && value - lines[k] < MIN_GAP; k--) near.push(k);
+    for (let k = i + 1; k < lines.length && lines[k] - value < MIN_GAP; k++)
+      near.push(k);
+    return near;
+  });
+}
+
 export function routeWires(
   components: PlacedComponent[],
   connections: Connection[]
-): Map<string, Point[]> {
-  const routes = new Map<string, Point[]>();
+): WireLayout {
+  const paths = new Map<string, Point[]>();
+  const junctions: WireLayout["junctions"] = [];
   const byId = new Map(components.map((item) => [item.id, item]));
 
   // Resolve pins and the stub points a wire leaves and enters through.
+  const netIds = new Map<string, number>();
   const wires: {
     key: string;
-    net: string;
+    net: number;
     from: Point;
     to: Point;
     stubFrom: Point;
@@ -285,11 +316,14 @@ export function routeWires(
     const from = pinPosition(startItem, startPin);
     const to = pinPosition(endItem, endPin);
     if (!from || !to) continue;
+    if (!netIds.has(connection.start)) {
+      netIds.set(connection.start, netIds.size);
+    }
     const startBox = componentBox(startItem);
     const endBox = componentBox(endItem);
     wires.push({
       key: connection.key,
-      net: connection.start,
+      net: netIds.get(connection.start)!,
       from,
       to,
       stubFrom: {
@@ -299,7 +333,23 @@ export function routeWires(
       stubTo: { x: Math.round(Math.min(to.x, endBox.left) - STUB), y: to.y },
     });
   }
-  if (wires.length === 0) return routes;
+  if (wires.length === 0) return { paths, junctions };
+  const netNames = Array.from(netIds.keys());
+
+  // Route signals with the most branches first, and within a signal the
+  // longest wire first, so shorter branches can join its trunk.
+  const wiresPerNet = new Map<number, number>();
+  for (const wire of wires) {
+    wiresPerNet.set(wire.net, (wiresPerNet.get(wire.net) ?? 0) + 1);
+  }
+  const length = (w: (typeof wires)[number]) =>
+    Math.abs(w.stubTo.x - w.stubFrom.x) + Math.abs(w.stubTo.y - w.stubFrom.y);
+  wires.sort(
+    (a, b) =>
+      wiresPerNet.get(b.net)! - wiresPerNet.get(a.net)! ||
+      a.net - b.net ||
+      length(b) - length(a)
+  );
 
   const obstacles = components.map((item) => {
     const box = componentBox(item);
@@ -335,6 +385,8 @@ export function routeWires(
   const nx = xs.length;
   const ny = ys.length;
   const node = (i: number, j: number) => j * nx + i;
+  const nearColumns = nearbyLines(xs);
+  const nearRows = nearbyLines(ys);
 
   // blockedRight[n]: the segment from node n to its +x neighbour crosses an
   // obstacle. blockedDown[n]: the same for its +y neighbour.
@@ -373,25 +425,38 @@ export function routeWires(
     }
   }
 
-  // Which net has already used each segment, keyed by node * 2 (+x) or
-  // node * 2 + 1 (+y).
-  const segmentNet = new Map<number, string>();
-  const segmentKey = (n: number, dir: number) => {
-    if (dir === 0) return n * 2;
-    if (dir === 1) return (n - 1) * 2;
-    if (dir === 2) return n * 2 + 1;
-    return (n - nx) * 2 + 1;
+  // What routed wires already occupy. For segments (rightNet: node -> +x
+  // neighbour, downNet: node -> +y neighbour) and nodes, the value is the net
+  // using it, -1 for none, or MANY when several nets do.
+  const NONE = -1;
+  const MANY = -2;
+  const rightNet = new Int32Array(nx * ny).fill(NONE);
+  const downNet = new Int32Array(nx * ny).fill(NONE);
+  const nodeNet = new Int32Array(nx * ny).fill(NONE);
+  // Nodes where some wire turns or ends, and which net that is.
+  const turnNet = new Int32Array(nx * ny).fill(NONE);
+  const claim = (array: Int32Array, index: number, net: number) => {
+    const current = array[index];
+    if (current === NONE) array[index] = net;
+    else if (current !== net) array[index] = MANY;
   };
+  const isOther = (value: number, net: number) =>
+    value !== NONE && value !== net;
+
+  // Edges each net uses, for finding junctions afterwards.
+  const netEdges = new Map<number, Set<number>>();
+  const netStubNodes = new Map<number, number[]>();
 
   const stateCount = nx * ny * 4;
   const cost = new Float64Array(stateCount);
   const previous = new Int32Array(stateCount);
 
   for (const wire of wires) {
-    const si = lowerBound(xs, Math.round(wire.stubFrom.x));
-    const sj = lowerBound(ys, Math.round(wire.stubFrom.y));
-    const ti = lowerBound(xs, Math.round(wire.stubTo.x));
-    const tj = lowerBound(ys, Math.round(wire.stubTo.y));
+    const net = wire.net;
+    const si = lowerBound(xs, wire.stubFrom.x);
+    const sj = lowerBound(ys, wire.stubFrom.y);
+    const ti = lowerBound(xs, wire.stubTo.x);
+    const tj = lowerBound(ys, wire.stubTo.y);
     const startNode = node(si, sj);
     const goalNode = node(ti, tj);
 
@@ -399,7 +464,8 @@ export function routeWires(
     previous.fill(-1);
     const heap = new MinHeap();
     const heuristic = (n: number) =>
-      Math.abs(xs[n % nx] - xs[ti]) + Math.abs(ys[Math.floor(n / nx)] - ys[tj]);
+      SAME_NET_FACTOR *
+      (Math.abs(xs[n % nx] - xs[ti]) + Math.abs(ys[Math.floor(n / nx)] - ys[tj]));
 
     // The wire leaves its output heading +x.
     const startState = startNode * 4;
@@ -429,11 +495,39 @@ export function routeWires(
         if (d === 2 && blockedDown[n]) continue;
         if (d === 3 && blockedDown[m]) continue;
 
-        let step = Math.abs(xs[ni] - xs[i]) + Math.abs(ys[nj] - ys[j]);
-        if (d !== dir) step += BEND_PENALTY;
-        const owner = segmentNet.get(segmentKey(n, d));
-        if (owner !== undefined && owner !== wire.net) {
-          step += SHARED_SEGMENT_PENALTY;
+        const horizontal = d < 2;
+        const len = Math.abs(xs[ni] - xs[i]) + Math.abs(ys[nj] - ys[j]);
+        const lowI = Math.min(i, ni);
+        const lowJ = Math.min(j, nj);
+
+        // Same segment already used by this signal: share it cheaply.
+        const own = horizontal
+          ? rightNet[node(lowI, j)]
+          : downNet[node(i, lowJ)];
+        let step = own === net ? len * SAME_NET_FACTOR : len;
+
+        // Different signals on this line or a nearby parallel one.
+        const near = horizontal ? nearRows[j] : nearColumns[i];
+        for (const k of near) {
+          const used = horizontal
+            ? rightNet[node(lowI, k)]
+            : downNet[node(k, lowJ)];
+          if (isOther(used, net)) {
+            step += PARALLEL_PENALTY + PARALLEL_PENALTY_PER_PX * len;
+          }
+        }
+
+        const turning = d !== dir;
+        if (turning) {
+          step += BEND_PENALTY;
+          // Turning on top of another signal looks like a connection.
+          if (n !== startNode && isOther(nodeNet[n], net)) step += TEE_PENALTY;
+        }
+        // Passing through a point where another signal turns or ends also
+        // looks like a connection; plain crossings are only slightly costly.
+        if (m !== goalNode) {
+          if (isOther(turnNet[m], net)) step += TEE_PENALTY;
+          else if (isOther(nodeNet[m], net)) step += CROSSING_PENALTY;
         }
 
         const next = m * 4 + d;
@@ -457,23 +551,69 @@ export function routeWires(
         wire.stubTo,
       ];
     } else {
-      middle = [];
+      // Walk back from the goal, recording what this wire now occupies.
+      const states: number[] = [];
       for (let state = goalState; state !== -1; state = previous[state]) {
-        const n = state >> 2;
+        states.push(state);
+      }
+      states.reverse();
+      let edges = netEdges.get(net);
+      if (!edges) {
+        edges = new Set();
+        netEdges.set(net, edges);
+      }
+      middle = [];
+      for (let k = 0; k < states.length; k++) {
+        const n = states[k] >> 2;
         middle.push({ x: xs[n % nx], y: ys[Math.floor(n / nx)] });
-        const before = previous[state];
-        if (before !== -1) {
-          segmentNet.set(segmentKey(before >> 2, state & 3), wire.net);
+        claim(nodeNet, n, net);
+        const nextState = states[k + 1];
+        const turnsHere =
+          k === 0 ||
+          k === states.length - 1 ||
+          (nextState !== undefined && (nextState & 3) !== (states[k] & 3));
+        if (turnsHere) claim(turnNet, n, net);
+        if (nextState !== undefined) {
+          const m = nextState >> 2;
+          const a = Math.min(n, m);
+          const horizontal = Math.abs(m - n) === 1;
+          claim(horizontal ? rightNet : downNet, a, net);
+          edges.add(horizontal ? a * 2 : a * 2 + 1);
         }
       }
-      middle.reverse();
+      // The pin stubs join the grid at the start and goal nodes.
+      const stubs = netStubNodes.get(net) ?? [];
+      if (!stubs.includes(startNode)) stubs.push(startNode);
+      stubs.push(goalNode);
+      netStubNodes.set(net, stubs);
     }
 
-    routes.set(
+    paths.set(
       wire.key,
       simplify([wire.from, wire.stubFrom, ...middle, wire.stubTo, wire.to])
     );
   }
 
-  return routes;
+  // A junction is any point where a signal's wires meet three or more ways.
+  for (const [net, edges] of netEdges) {
+    const degree = new Map<number, number>();
+    const bump = (n: number) => degree.set(n, (degree.get(n) ?? 0) + 1);
+    for (const edge of edges) {
+      const a = edge >> 1;
+      bump(a);
+      bump(edge & 1 ? a + nx : a + 1);
+    }
+    for (const n of netStubNodes.get(net) ?? []) bump(n);
+    for (const [n, count] of degree) {
+      if (count >= 3) {
+        junctions.push({
+          x: xs[n % nx],
+          y: ys[Math.floor(n / nx)],
+          net: netNames[net],
+        });
+      }
+    }
+  }
+
+  return { paths, junctions };
 }

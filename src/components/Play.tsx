@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import styled from "styled-components";
 import { v4 as uuidv4 } from "uuid";
 
 import { CircuitItem, ArrowItem } from "./Examples";
-import { nodeOffset, routeWires, Point } from "../wireRouting";
+import { componentBox, nodeOffset, routeWires, Point } from "../wireRouting";
 
 // Multimedia imports
 import InvertedChip from "/src/assets/chip2.png";
@@ -25,48 +25,85 @@ import addMoveVid from "/src/assets/helpVideos/addRemoveMoveComp.webm";
 import inputVid from "/src/assets/helpVideos/toggleInputs.webm";
 
 // Style
-const Wrapper = styled.section`
-padding 4em 0.5em 0.5em 0.5em;
-background: #25a07f;
-height: 100vh;
-display: flex;
-flex-grow: 1;
-justify-content:center;
-margin: 0 auto;
+// Below this width the toolbox moves to a strip above the canvas.
+const NARROW = "700px";
 
+const Wrapper = styled.section`
+  /* Clears the fixed navbar. */
+  padding: 64px 8px 8px 8px;
+  background: #25a07f;
+  height: 100vh;
+  display: flex;
+
+  @media (max-width: ${NARROW}) {
+    flex-direction: column;
+  }
 `;
 
 const PlayArea = styled.div`
-  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
   position: relative;
-  float: right;
-  width: 85%;
+  overflow: hidden;
   border: solid #444853;
   border-radius: 0 10px 10px 0;
   background: #b3b3b3;
-  justify-content: center;
-  align-items: center;
+  /* Dragging the background pans, including by touch. */
+  touch-action: none;
+  cursor: grab;
+
+  &.panning {
+    cursor: grabbing;
+  }
+
+  @media (max-width: ${NARROW}) {
+    border-radius: 0 0 10px 10px;
+  }
+`;
+
+// Holds the circuit in world coordinates; panned and zoomed with a transform.
+const World = styled.div`
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+`;
+
+const ViewControls = styled.div`
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 20;
 `;
 
 const Toolbox = styled.div`
+  flex: 0 0 auto;
+  width: clamp(170px, 16vw, 230px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  float: left;
-  width: 15%;
   border: solid #444853;
   border-radius: 10px 0 0 10px;
   background: #444853;
+
+  @media (max-width: ${NARROW}) {
+    width: auto;
+    border-radius: 10px 10px 0 0;
+  }
 `;
 
 const Buttons = styled.div`
   display: flex;
-  justify-content: flex-end;
   flex-direction: row;
+
+  & > .btn {
+    flex: 1 1 0;
+  }
 `;
 
 const InfoPill = styled.span`
-  zindex: 50;
+  z-index: 50;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -75,58 +112,65 @@ const InfoPill = styled.span`
 `;
 
 const LogoIcon = styled.img`
-  width: 90%;
-  height: 90%;
-
-  top: 50%;
-  left: 50%;
-  transform: translate(5%, 5%);
+  display: block;
+  max-width: 90%;
+  max-height: 100%;
+  object-fit: contain;
 `;
 
 const GateIcon = styled.img`
-  width: 80%;
+  width: 100%;
 `;
 
 const ListItem = styled.li`
   display: flex;
-  justify-content: center;
+  justify-content: space-between;
   align-items: center;
+  gap: 8px;
   background: #b3b3b3;
   position: relative;
+  cursor: grab;
+  user-select: none;
+
+  @media (max-width: ${NARROW}) {
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 8px;
+    font-size: 0.8rem;
+  }
 `;
 
 const LeftItem = styled.div`
-  position: relative;
-  float: left;
-  font-size: larger;
-  user-select: none;
-  -moz-user-select: none;
-  -khtml-user-select: none;
-  -webkit-user-select: none;
-  -o-user-select: none;
+  white-space: nowrap;
 `;
 
 const RightItem = styled.div`
-  display: block;
-  position: relative;
-  float: right;
-  width: 50%;
-  user-select: none;
-  -moz-user-select: none;
-  -khtml-user-select: none;
-  -webkit-user-select: none;
-  -o-user-select: none;
-  cursor: "grab";
+  flex: 0 0 64px;
+  width: 64px;
+
+  @media (max-width: ${NARROW}) {
+    flex-basis: auto;
+    width: 56px;
+  }
 `;
 
 const Scrollable = styled.ul`
-  max-height: 70%;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
   overflow: auto;
-  body::-webkit-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
     display: none;
   }
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+
+  @media (max-width: ${NARROW}) {
+    flex: 0 0 auto;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
 `;
 
 const Node = styled.button`
@@ -144,34 +188,54 @@ const Node = styled.button`
 
 const HelpButton = styled.button`
   position: absolute;
-  right: 0;
-  bottom: 0;
+  right: 8px;
+  bottom: 8px;
+  z-index: 20;
 `;
 
 const HelpDiv = styled.div`
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
   background: #444853;
-  display: flex;
-  flex-direction: column;
   position: relative;
-  float: right;
-  width: 85%;
   border: solid #444853;
   border-radius: 0 10px 10px 0;
-  justify-content: center;
-  align-items: center;
+  padding: 16px 16px 56px 16px;
   color: white;
+  text-align: center;
+
+  @media (max-width: ${NARROW}) {
+    border-radius: 0 0 10px 10px;
+  }
 `;
 
-const HelpTableData = styled.td`
-  text-align: center;
+const HelpGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 24px;
+
+  video {
+    width: 100%;
+    max-width: 500px;
+    margin-top: 8px;
+  }
 `;
 
 const ToolBoxImgDiv = styled.div`
   position: relative;
-
-  justify-content: center;
+  flex: 0 1 30%;
+  min-height: 0;
+  padding: 8px 0;
+  display: flex;
   align-items: center;
-  height: 30%;
+  justify-content: center;
+
+  @media (max-width: ${NARROW}) {
+    display: none;
+  }
+
   user-drag: none;
   -webkit-user-drag: none;
   user-select: none;
@@ -182,11 +246,15 @@ const ToolBoxImgDiv = styled.div`
 
 const TooltipDiv = styled.div`
   position: relative;
+  flex: 0 1 30%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px;
 
-  justify-content: center;
-  align-items: center;
+  @media (max-width: ${NARROW}) {
+    display: none;
+  }
 
-  height: 30%;
   color: white;
   display: flex;
   flex-direction: column;
@@ -280,17 +348,68 @@ const DRAG_TYPE = "application/x-puzzling-logic-type";
 const DRAG_ID = "application/x-puzzling-logic-id";
 
 
-// SVG layer for wires. Components and nodes use position: fixed in viewport
-// coordinates, so the layer covers the viewport and sits beneath them.
+// SVG layer for wires, in world coordinates beneath the components. It's a
+// 1px box with overflow visible so it draws wherever the wires go.
 const Wires = styled.svg`
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
   pointer-events: none;
   z-index: 1;
 `;
+
+interface View {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2;
+const clampZoom = (zoom: number) =>
+  Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+
+// The view that fits every component into an area of the given size.
+function fitView(items: any[], width: number, height: number): View {
+  if (items.length === 0) return { x: 0, y: 0, zoom: 1 };
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const item of items) {
+    const box = componentBox(item);
+    // Leave room for pins and the example labels either side.
+    const labelWidth = item.label ? 20 + item.label.length * 9 : 0;
+    left = Math.min(
+      left,
+      box.left - 20 - (item.type === "INPUT" ? labelWidth : 0)
+    );
+    right = Math.max(
+      right,
+      box.right + 20 + (item.type === "LED" ? labelWidth : 0)
+    );
+    top = Math.min(top, box.top - 20);
+    bottom = Math.max(bottom, box.bottom + 20);
+  }
+  const padding = 32;
+  const zoom = Math.min(
+    1.25,
+    clampZoom(
+      Math.min(
+        (width - 2 * padding) / (right - left),
+        (height - 2 * padding) / (bottom - top)
+      )
+    )
+  );
+  return {
+    zoom,
+    x: width / 2 - ((left + right) / 2) * zoom,
+    y: height / 2 - ((top + bottom) / 2) * zoom,
+  };
+}
 
 function wirePath(points: Point[]) {
   return points
@@ -339,8 +458,9 @@ const CircuitComponent = ({
         id={item.id}
         className="compo"
         src={imgSrc}
+        draggable
         style={{
-          position: "fixed",
+          position: "absolute",
           height: "50px",
           left: item.x - 50,
           top: item.y - 25,
@@ -357,12 +477,14 @@ const CircuitComponent = ({
       />
       {labelVisible ? (
         <div
+          className="component-label"
           style={{
-            position: "fixed",
+            position: "absolute",
             left: labelXOffset,
             top: item.y - 14,
             fontWeight: "bold",
             fontSize: "larger",
+            whiteSpace: "nowrap",
             textAlign: "right",
             border: "2px solid black",
             borderRadius: "5px",
@@ -391,6 +513,14 @@ const Play: React.FC<Props> = (props) => {
   const [running, setRunning] = useState<boolean>(false);
   const [isHelpHidden, setIsHelpHidden] = useState(true);
   const [tooltipShow, setTooltipShow] = useState<string>("");
+  const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
+  const [panning, setPanning] = useState(false);
+  const playAreaRef = useRef<HTMLDivElement>(null);
+  const panStart = useRef<{
+    pointerX: number;
+    pointerY: number;
+    view: View;
+  } | null>(null);
 
   // Wire routes depend only on where components are and what connects to
   // what, not on signal state, so they're recomputed only when that changes
@@ -399,20 +529,104 @@ const Play: React.FC<Props> = (props) => {
     circuit.map((item) => [item.id, item.type, item.x, item.y]),
     arrows.map((arrow) => [arrow.key, arrow.start, arrow.end]),
   ]);
-  const wireRoutes = useMemo(
+  const wireLayout = useMemo(
     () => routeWires(circuit, arrows),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [geometryKey]
   );
 
-  // Set circuit from example if props are set.
+  // Set circuit from example if props are set, and fit it to the screen.
   useEffect(() => {
     if (props.circuit !== undefined && props.arrows !== undefined) {
       setCircuit(props.circuit);
       setArrows(props.arrows);
+      const area = playAreaRef.current;
+      if (area) {
+        setView(fitView(props.circuit, area.clientWidth, area.clientHeight));
+      }
       props.onMount();
     }
   }, []);
+
+  // Converts a point on screen to world coordinates.
+  const toWorld = (clientX: number, clientY: number) => {
+    const rect = playAreaRef.current!.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - view.x) / view.zoom,
+      y: (clientY - rect.top - view.y) / view.zoom,
+    };
+  };
+
+  // Zooms by a factor, keeping the given point (relative to the play area)
+  // fixed on screen.
+  const zoomAt = (factor: number, px: number, py: number) => {
+    setView((v) => {
+      const zoom = clampZoom(v.zoom * factor);
+      return {
+        zoom,
+        x: px - ((px - v.x) * zoom) / v.zoom,
+        y: py - ((py - v.y) * zoom) / v.zoom,
+      };
+    });
+  };
+
+  const zoomAtCentre = (factor: number) => {
+    const area = playAreaRef.current;
+    if (area) zoomAt(factor, area.clientWidth / 2, area.clientHeight / 2);
+  };
+
+  const fitToScreen = () => {
+    const area = playAreaRef.current;
+    if (area) setView(fitView(circuit, area.clientWidth, area.clientHeight));
+  };
+
+  // Mouse wheel zooms around the cursor. Attached natively because React's
+  // wheel listener is passive and can't stop the page from scrolling.
+  useEffect(() => {
+    const area = playAreaRef.current;
+    if (!area) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = area.getBoundingClientRect();
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      zoomAt(
+        Math.exp(-delta * 0.0015),
+        event.clientX - rect.left,
+        event.clientY - rect.top
+      );
+    };
+    area.addEventListener("wheel", onWheel, { passive: false });
+    return () => area.removeEventListener("wheel", onWheel);
+  }, [isHelpHidden]);
+
+  // Dragging empty canvas pans the view.
+  const handlePanStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (event.button !== 0) return;
+    if (target.closest("img, button, .component-label")) return;
+    panStart.current = {
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      view,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setPanning(true);
+  };
+
+  const handlePanMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const startPan = panStart.current;
+    if (!startPan) return;
+    setView({
+      ...startPan.view,
+      x: startPan.view.x + event.clientX - startPan.pointerX,
+      y: startPan.view.y + event.clientY - startPan.pointerY,
+    });
+  };
+
+  const handlePanEnd = () => {
+    panStart.current = null;
+    setPanning(false);
+  };
 
   // Used to run the circuit simulation constantly when started.
   useEffect(() => {
@@ -445,8 +659,7 @@ const Play: React.FC<Props> = (props) => {
       const sentID = event.dataTransfer.getData(DRAG_ID);
 
       if (event.currentTarget.id === "playArea") {
-        const yPos = event.clientY;
-        const xPos = event.clientX;
+        const { x: xPos, y: yPos } = toWorld(event.clientX, event.clientY);
         // Anything not dragged from the toolbox or the canvas (the GitHub
         // logo, an image from another tab, selected text) has no type.
         const isGate = nodeOffset.some((offset) => offset.type === type);
@@ -470,24 +683,42 @@ const Play: React.FC<Props> = (props) => {
           } else {
             // If it doesn't exist or hasn't been added to the playArea before,
             // create a new item with a new UUID and set addedToPlayArea to true
-            let output = type === "NOT" ? true : false;
-            setCircuit((previous) => [
-              ...previous,
-              {
-                id: uuidv4(),
-                type: type,
-                src: data,
-                x: xPos,
-                y: yPos,
-                addedToPlayArea: true,
-                outputHigh: output,
-              },
-            ]);
+            addComponent(type, data, xPos, yPos);
             setToolDrag(false);
           }
         }
       }
     }
+  };
+
+  const addComponent = (type: string, src: string, x: number, y: number) => {
+    setCircuit((previous) => [
+      ...previous,
+      {
+        id: uuidv4(),
+        type: type,
+        src: src,
+        x: x,
+        y: y,
+        addedToPlayArea: true,
+        outputHigh: type === "NOT",
+      },
+    ]);
+  };
+
+  // Clicking a toolbox item adds it to the middle of the view, for touch
+  // screens where drag and drop isn't available. Repeated clicks are
+  // staggered so new parts don't land exactly on top of each other.
+  const addFromToolbox = (type: string, src: string) => {
+    const area = playAreaRef.current;
+    if (running || !area) return;
+    const rect = area.getBoundingClientRect();
+    const centre = toWorld(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2
+    );
+    const stagger = (circuit.length % 5) * 30;
+    addComponent(type, src, centre.x + stagger, centre.y + stagger);
   };
 
   // This makes box become droppable
@@ -572,7 +803,7 @@ const Play: React.FC<Props> = (props) => {
   };
 
   // Set node buttons
-  function setupNodes(type: string, componentInd: number, itemPos: number[]) {
+  function setupNodes(type: string, componentInd: string, itemPos: number[]) {
     let index = 0;
     for (let i = 0; i < nodeOffset.length; i++) {
       if (nodeOffset[i].type === type) {
@@ -583,11 +814,11 @@ const Play: React.FC<Props> = (props) => {
     if (typeof nodeOffset[index].inputs !== "undefined") {
       returnArr.push(
         <Node
+          key="input0"
           id={componentInd.toString() + "-input0"}
           onMouseUp={handleNodeEnd}
           style={{
-            position: "fixed",
-
+            position: "absolute",
             left: itemPos[0] + nodeOffset[index].inputs!.x1,
             top: itemPos[1] + nodeOffset[index].inputs!.y1,
           }}
@@ -599,11 +830,11 @@ const Play: React.FC<Props> = (props) => {
       if (typeof nodeOffset[index].inputs!.y2 !== "undefined") {
         returnArr.push(
           <Node
+            key="input1"
             id={componentInd.toString() + "-input1"}
             onMouseUp={handleNodeEnd}
             style={{
-              position: "fixed",
-
+              position: "absolute",
               left: itemPos[0] + nodeOffset[index].inputs!.x2!,
               top: itemPos[1] + nodeOffset[index].inputs!.y2!,
             }}
@@ -617,11 +848,11 @@ const Play: React.FC<Props> = (props) => {
     if (typeof nodeOffset[index].outputs !== "undefined") {
       returnArr.push(
         <Node
+          key="output0"
           id={componentInd.toString() + "-output0"}
           onMouseDown={handleNodeStart}
           style={{
-            position: "fixed",
-
+            position: "absolute",
             left: itemPos[0] + nodeOffset[index].outputs!.x1,
             top: itemPos[1] + nodeOffset[index].outputs!.y1,
           }}
@@ -1274,10 +1505,12 @@ const Play: React.FC<Props> = (props) => {
                 <ListItem
                   key={item.name}
                   className="list-group-item"
+                  title="Drag onto the board, or click to add"
                   onMouseEnter={() => handleMouseEnter(item.name)}
                   onMouseLeave={() => handleMouseLeave()}
+                  onClick={() => addFromToolbox(item.type, item.src)}
                 >
-                  <LeftItem>{item.name}&emsp;&emsp;</LeftItem>
+                  <LeftItem>{item.name}</LeftItem>
                   <RightItem>
                     <GateIcon
                       src={item.src}
@@ -1293,40 +1526,108 @@ const Play: React.FC<Props> = (props) => {
         </Scrollable>
       </Toolbox>
       {isHelpHidden && (
-        <PlayArea id="playArea" onDragOver={allowDrop} onDrop={dropHandler}>
-          {circuit.map((item) => (
-            <div key={item.id}>
-              <CircuitComponent
-                item={item}
-                onToggleInput={switchInput}
-                onDelete={handleDeleteComponent}
-                onHover={handleMouseEnter}
-                onLeave={handleMouseLeave}
-                onDragStart={dragStartHandler}
-              />
-              {setupNodes(item.type, item.id, [item.x, item.y])}
-            </div>
-          ))}
-          <Wires>
-            {/* Inactive wires first so live signals are drawn on top. */}
-            {[...arrows]
-              .sort((a, b) => Number(!!a.active) - Number(!!b.active))
-              .map((arrow) => {
-                const points = wireRoutes.get(arrow.key);
-                if (!points) return null;
+        <PlayArea
+          id="playArea"
+          ref={playAreaRef}
+          className={panning ? "panning" : undefined}
+          onDragOver={allowDrop}
+          onDrop={dropHandler}
+          onPointerDown={handlePanStart}
+          onPointerMove={handlePanMove}
+          onPointerUp={handlePanEnd}
+          onPointerCancel={handlePanEnd}
+        >
+          <World
+            style={{
+              transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+            }}
+          >
+            {circuit.map((item) => (
+              <div key={item.id}>
+                <CircuitComponent
+                  item={item}
+                  onToggleInput={switchInput}
+                  onDelete={handleDeleteComponent}
+                  onHover={handleMouseEnter}
+                  onLeave={handleMouseLeave}
+                  onDragStart={dragStartHandler}
+                />
+                {setupNodes(item.type, item.id, [item.x, item.y])}
+              </div>
+            ))}
+            <Wires>
+              {/* Inactive wires first so live signals are drawn on top. */}
+              {[...arrows]
+                .sort((a, b) => Number(!!a.active) - Number(!!b.active))
+                .map((arrow) => {
+                  const points = wireLayout.paths.get(arrow.key);
+                  if (!points) return null;
+                  return (
+                    <path
+                      key={arrow.key}
+                      d={wirePath(points)}
+                      stroke={arrow.active ? "#25A07F" : "#444853"}
+                      strokeWidth={4}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  );
+                })}
+              {/* Dots where a signal splits. */}
+              {wireLayout.junctions.map((junction) => {
+                const active = arrows.some(
+                  (arrow) => arrow.start === junction.net && arrow.active
+                );
                 return (
-                  <path
-                    key={arrow.key}
-                    d={wirePath(points)}
-                    stroke={arrow.active ? "#25A07F" : "#444853"}
-                    strokeWidth={4}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    fill="none"
+                  <circle
+                    key={`${junction.net}:${junction.x},${junction.y}`}
+                    cx={junction.x}
+                    cy={junction.y}
+                    r={5}
+                    fill={active ? "#25A07F" : "#444853"}
                   />
                 );
               })}
-          </Wires>
+            </Wires>
+          </World>
+
+          <ViewControls className="btn-group btn-group-sm" role="group">
+            <button
+              type="button"
+              className="btn btn-light"
+              onClick={() => zoomAtCentre(1 / 1.25)}
+              title="Zoom out"
+              aria-label="Zoom out"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="btn btn-light"
+              onClick={() => zoomAtCentre(1 / view.zoom)}
+              title="Reset zoom to 100%"
+            >
+              {Math.round(view.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className="btn btn-light"
+              onClick={() => zoomAtCentre(1.25)}
+              title="Zoom in"
+              aria-label="Zoom in"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="btn btn-light"
+              onClick={fitToScreen}
+              title="Fit the circuit to the screen"
+            >
+              Fit
+            </button>
+          </ViewControls>
 
           <HelpButton
             type="button"
@@ -1340,55 +1641,57 @@ const Play: React.FC<Props> = (props) => {
       {!isHelpHidden && (
         <HelpDiv>
           <h1>Video Tutorials</h1>
-          <br />
-          <table>
-            <tr>
-              <HelpTableData>
-                <b>Adding, removing & repositioning components.</b> <br />
-                Drag items with left click, remove with middle click. (Circuit
-                must be paused)
-                <br />
-                <video width="500" controls muted>
-                  <source src={addMoveVid} type="video/webm" />
-                  Your browser does not support the video tag.
-                </video>
-              </HelpTableData>
-              <HelpTableData>
-                <b>Linking components. (Circuit must be paused)</b>
-                <br /> Drag from an output node to an input node.
-                <br />
-                <video width="500" controls muted>
-                  <source src={linkVid} type="video/webm" />
-                  Your browser does not support the video tag.
-                </video>
-              </HelpTableData>
-            </tr>
-            <tr>
-              <HelpTableData>
-                <b>Toggling input components & running the circuit.</b>
-                <br /> Left click the component. (Circuit must be paused to
-                toggle inputs)
-                <br />
-                <video width="500" controls muted>
-                  <source src={inputVid} type="video/webm" />
-                  Your browser does not support the video tag.
-                </video>
-              </HelpTableData>
-              <HelpTableData>
-                <b>Resetting the circuit.</b>
-                <br />
-                Clears the entire circuit and stops the circuit running.
-                <br />
-                <video width="500" controls muted>
-                  <source src={resetVid} type="video/webm" />
-                  Your browser does not support the video tag.
-                </video>
-              </HelpTableData>
-            </tr>
-          </table>
+          <HelpGrid>
+            <div>
+              <b>Adding, removing & repositioning components.</b> <br />
+              Drag items with left click (or click one in the toolbox to add
+              it), remove with middle click. (Circuit must be paused)
+              <br />
+              <video controls muted>
+                <source src={addMoveVid} type="video/webm" />
+                Your browser does not support the video tag.
+              </video>
+            </div>
+            <div>
+              <b>Linking components. (Circuit must be paused)</b>
+              <br /> Drag from an output node to an input node.
+              <br />
+              <video controls muted>
+                <source src={linkVid} type="video/webm" />
+                Your browser does not support the video tag.
+              </video>
+            </div>
+            <div>
+              <b>Toggling input components & running the circuit.</b>
+              <br /> Left click the component. (Circuit must be paused to
+              toggle inputs)
+              <br />
+              <video controls muted>
+                <source src={inputVid} type="video/webm" />
+                Your browser does not support the video tag.
+              </video>
+            </div>
+            <div>
+              <b>Resetting the circuit.</b>
+              <br />
+              Clears the entire circuit and stops the circuit running.
+              <br />
+              <video controls muted>
+                <source src={resetVid} type="video/webm" />
+                Your browser does not support the video tag.
+              </video>
+            </div>
+            <div>
+              <b>Moving around the board.</b>
+              <br />
+              Drag empty space to pan, use the mouse wheel or the − / + buttons
+              to zoom, and Fit to bring the whole circuit into view.
+            </div>
+          </HelpGrid>
           <HelpButton
             type="button"
-            className="btn btn-outline-danger"
+            style={{ top: 8, bottom: "auto" }}
+            className="btn btn-outline-light"
             onClick={handleHideHelp}
           >
             Close

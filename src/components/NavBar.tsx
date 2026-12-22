@@ -15,13 +15,23 @@ const Logo = styled.img`
 `;
 
 const NavBar = ({ onChangeContent }: Props) => {
+  // On narrow screens the links sit in a collapsed menu; close it after a
+  // link is chosen so it doesn't stay open over the page.
+  const go = (page: string) => {
+    onChangeContent(page);
+    const menu = document.getElementById("navbarSupportedContent");
+    if (menu?.classList.contains("show")) {
+      document.querySelector<HTMLElement>(".navbar-toggler")?.click();
+    }
+  };
+
   return (
     <nav className="navbar navbar-expand-lg navbar-dark fixed-top bg-dark">
       <div className="container-fluid">
         <a
           className="navbar-brand"
           href="#Home"
-          onClick={() => onChangeContent("Home")}
+          onClick={() => go("Home")}
         >
           Puzzling Logic
         </a>
@@ -43,7 +53,7 @@ const NavBar = ({ onChangeContent }: Props) => {
                 className="nav-link"
                 aria-current="page"
                 href="#Home"
-                onClick={() => onChangeContent("Home")}
+                onClick={() => go("Home")}
               >
                 Home
               </a>
@@ -52,7 +62,7 @@ const NavBar = ({ onChangeContent }: Props) => {
               <a
                 className="nav-link"
                 href="#Play"
-                onClick={() => onChangeContent("Play")}
+                onClick={() => go("Play")}
                 title="Play in the circuit sandbox"
               >
                 Play
@@ -62,7 +72,7 @@ const NavBar = ({ onChangeContent }: Props) => {
               <a
                 className="nav-link"
                 href="#Examples"
-                onClick={() => onChangeContent("Examples")}
+                onClick={() => go("Examples")}
                 title="View example circuits"
               >
                 Examples
@@ -75,16 +85,18 @@ const NavBar = ({ onChangeContent }: Props) => {
           className="navbar-brand"
           href="https://github.com/Aurux/PuzzlingLogic"
           target="_blank"
+          rel="noreferrer"
         >
           <Logo
             src={GithubLogo}
-            alt="Logo"
+            alt="GitHub"
             width="30"
             height="24"
             className="d-inline-block align-text-top"
             title="View source code!"
           />
-          View on Github
+          {/* Icon only on phones, so the navbar stays one row. */}
+          <span className="d-none d-sm-inline">View on Github</span>
         </a>
       </div>
     </nav>
