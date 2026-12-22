@@ -1,14 +1,32 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
-    <meta http-equiv="content-type" content="text/html" charset="UTF-8" />
+    <meta charset="UTF-8" />
     <!--Pcb-board icons created by madness - Flaticon -->
     <link rel="icon" type="image/png" href="/src/assets/pcb-board.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#212529" />
+    <meta
+      name="description"
+      content="Build circuits from logic gates in your browser and watch the signals flow."
+    />
     <title>Puzzling Logic</title>
+    <style>
+      /* Match the app's colours before the script loads, so the page doesn't
+         flash white. */
+      body {
+        margin: 0;
+        background: #25a07f;
+      }
+      .boot-navbar {
+        height: 56px;
+        background: #212529;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Replaced by the app once it loads. -->
+    <div id="root"><div class="boot-navbar"></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

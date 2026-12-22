@@ -179,7 +179,7 @@ const Examples = ({ importContent }: Props) => {
       y: 510,
       addedToPlayArea: true,
       outputHigh: false,
-      label: "Q&#772;",
+      label: "Q\u0304",
     },
     {
       id: "b0ab3c36-1398-4c1a-b99c-1422422f9aaa",

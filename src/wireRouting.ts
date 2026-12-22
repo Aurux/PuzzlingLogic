@@ -22,6 +22,8 @@ export interface PlacedComponent {
   type: string;
   x: number;
   y: number;
+  // Set for composite components: their name and pin labels.
+  composite?: { name: string; inputs: string[]; outputs: string[] };
 }
 
 export interface Connection {
@@ -115,7 +117,39 @@ const TEE_PENALTY = 400;
 // Reusing a segment of the same signal is cheap, so branches share a trunk.
 const SAME_NET_FACTOR = 0.2;
 
+// Composite components are drawn as a box: a header with the name, then one
+// row per pin, inputs on the left edge and outputs on the right.
+export const COMPOSITE_HEADER = 26;
+export const COMPOSITE_ROW = 24;
+
+export function compositeSize(composite: {
+  name: string;
+  inputs: string[];
+  outputs: string[];
+}) {
+  const rows = Math.max(composite.inputs.length, composite.outputs.length, 1);
+  const longest = (labels: string[]) =>
+    labels.reduce((max, label) => Math.max(max, label.length), 0);
+  const width = Math.round(
+    Math.max(
+      110,
+      44 + 7.5 * (longest(composite.inputs) + longest(composite.outputs)),
+      28 + 8.5 * composite.name.length
+    )
+  );
+  return { width, height: COMPOSITE_HEADER + rows * COMPOSITE_ROW + 4 };
+}
+
 export function componentBox(item: PlacedComponent): Rect {
+  if (item.composite) {
+    const size = compositeSize(item.composite);
+    return {
+      left: item.x - 50,
+      top: item.y - COMPONENT_HEIGHT / 2,
+      right: item.x - 50 + size.width,
+      bottom: item.y - COMPONENT_HEIGHT / 2 + size.height,
+    };
+  }
   const width = COMPONENT_WIDTH[item.type] ?? 110;
   return {
     left: item.x - 50,
@@ -130,6 +164,21 @@ export function pinPosition(
   item: PlacedComponent,
   pin: string
 ): Point | undefined {
+  if (item.composite) {
+    const match = /^(input|output)(\d+)$/.exec(pin);
+    if (!match) return undefined;
+    const k = Number(match[2]);
+    const labels =
+      match[1] === "input" ? item.composite.inputs : item.composite.outputs;
+    if (k >= labels.length) return undefined;
+    const box = componentBox(item);
+    return {
+      x: Math.round(match[1] === "input" ? box.left : box.right),
+      y: Math.round(
+        box.top + COMPOSITE_HEADER + COMPOSITE_ROW / 2 + k * COMPOSITE_ROW
+      ),
+    };
+  }
   const offsets = nodeOffset.find((offset) => offset.type === item.type);
   if (!offsets) return undefined;
   let x: number | undefined;
@@ -152,9 +201,35 @@ export function pinPosition(
   };
 }
 
-// Splits "<36-char uuid>-input1" into the id and the pin name.
+// Every pin of a component, with its centre.
+export function listPins(
+  item: PlacedComponent
+): { name: string; kind: "input" | "output"; x: number; y: number }[] {
+  const names: string[] = [];
+  if (item.composite) {
+    item.composite.inputs.forEach((_, k) => names.push(`input${k}`));
+    item.composite.outputs.forEach((_, k) => names.push(`output${k}`));
+  } else {
+    names.push("input0", "input1", "output0");
+  }
+  const pins = [];
+  for (const name of names) {
+    const position = pinPosition(item, name);
+    if (position) {
+      pins.push({
+        name,
+        kind: name.startsWith("input") ? ("input" as const) : ("output" as const),
+        ...position,
+      });
+    }
+  }
+  return pins;
+}
+
+// Splits "<component id>-input1" into the id and the pin name.
 function splitPinId(pinId: string): [string, string] {
-  return [pinId.slice(0, 36), pinId.slice(37)];
+  const match = /^(.*)-((?:input|output)\d+)$/.exec(pinId);
+  return match ? [match[1], match[2]] : [pinId, ""];
 }
 
 // Minimum spacing between parallel grid lines, so wires on neighbouring

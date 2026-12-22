@@ -3,28 +3,61 @@ import styled from "styled-components";
 import { v4 as uuidv4 } from "uuid";
 
 import { CircuitItem, ArrowItem } from "./Examples";
-import { componentBox, nodeOffset, routeWires, Point } from "../wireRouting";
+import Toolbox, { Hovered } from "./Toolbox";
+import MakeComponentDialog, {
+  MakeComponentResult,
+  PortDraft,
+} from "./MakeComponentDialog";
+import {
+  COMPOSITE_HEADER,
+  COMPOSITE_ROW,
+  Point,
+  componentBox,
+  listPins,
+  routeWires,
+} from "../wireRouting";
+import {
+  CompositeDef,
+  CompositeInstance,
+  buildNetlist,
+  parsePin,
+  pinValue,
+  step,
+} from "../simulation";
+import {
+  LED_ON_ICON,
+  PART_BY_TYPE,
+  SWITCH_OFF_ICON,
+  SWITCH_ON_ICON,
+} from "../parts";
+import { loadLibrary, saveLibrary } from "../library";
 
-// Multimedia imports
 import InvertedChip from "/src/assets/chip2.png";
-import LEDOff from "/src/assets/gates/lof.png";
-import SwitchOff from "/src/assets/gates/sof.png";
-import ANDGate from "/src/assets/gates/and.png";
-import NOTGate from "/src/assets/gates/not.png";
-import ORGate from "/src/assets/gates/orr.png";
-import XORGate from "/src/assets/gates/xor.png";
-import LEDOn from "/src/assets/gates/lon.png";
-import SwitchOn from "/src/assets/gates/son.png";
-import NANDGate from "/src/assets/gates/nan.png";
-import NORGate from "/src/assets/gates/nor.png";
-import XNORGate from "/src/assets/gates/xno.png";
-
 import resetVid from "/src/assets/helpVideos/reset.webm";
 import linkVid from "/src/assets/helpVideos/makeLink.webm";
 import addMoveVid from "/src/assets/helpVideos/addRemoveMoveComp.webm";
 import inputVid from "/src/assets/helpVideos/toggleInputs.webm";
 
-// Style
+// A part on the board. Primitive parts are drawn from their type's icon;
+// composites are drawn as a labelled box.
+interface BoardItem {
+  id: string;
+  type: string;
+  src?: string;
+  x: number;
+  y: number;
+  outputHigh: boolean;
+  label?: string;
+  composite?: CompositeInstance;
+}
+
+interface Wire {
+  start: string;
+  end: string;
+  active: boolean;
+  key: string;
+}
+
 // Screens smaller than this get a message instead of the sandbox, which
 // needs room for the toolbox and the board.
 const MIN_WIDTH = 768;
@@ -47,6 +80,24 @@ function useMediaQuery(query: string) {
   return matches;
 }
 
+// Drag-data keys. The part type travels with the drag so it never has to be
+// guessed from an image URL.
+const DRAG_SRC = "application/x-puzzling-logic-src";
+const DRAG_TYPE = "application/x-puzzling-logic-type";
+const DRAG_ID = "application/x-puzzling-logic-id";
+
+const ON = "#25A07F";
+const OFF = "#444853";
+
+// Style
+const Wrapper = styled.section`
+  /* Clears the fixed navbar. */
+  padding: 64px 8px 8px 8px;
+  background: #25a07f;
+  height: 100vh;
+  display: flex;
+`;
+
 const SmallScreenMessage = styled.div`
   margin: auto;
   max-width: 420px;
@@ -62,14 +113,6 @@ const SmallScreenMessage = styled.div`
   }
 `;
 
-const Wrapper = styled.section`
-  /* Clears the fixed navbar. */
-  padding: 64px 8px 8px 8px;
-  background: #25a07f;
-  height: 100vh;
-  display: flex;
-`;
-
 const PlayArea = styled.div`
   flex: 1 1 auto;
   min-width: 0;
@@ -78,10 +121,13 @@ const PlayArea = styled.div`
   overflow: hidden;
   border: solid #444853;
   border-radius: 0 10px 10px 0;
-  background: #b3b3b3;
+  background-color: #b3b3b3;
+  /* A faint dot grid, so panning and zooming read as moving the board. */
+  background-image: radial-gradient(rgba(0, 0, 0, 0.12) 1px, transparent 1px);
   /* Dragging the background pans, including by touch. */
   touch-action: none;
   cursor: grab;
+  user-select: none;
 
   &.panning {
     cursor: grabbing;
@@ -96,95 +142,130 @@ const World = styled.div`
   transform-origin: 0 0;
 `;
 
+// SVG layer for wires, in world coordinates beneath the components. It's a
+// 1px box with overflow visible so it draws wherever the wires go.
+const Wires = styled.svg`
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+`;
+
+const Node = styled.button`
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: solid black;
+  border-radius: 50%;
+  background: #25a07f;
+  cursor: crosshair;
+  z-index: 10;
+
+  &.linked {
+    background: yellow;
+  }
+`;
+
+const CompositeBox = styled.div`
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  border: 3px solid #212529;
+  border-radius: 8px;
+  background: #f8f9fa;
+  cursor: move;
+  font-size: 0.8rem;
+
+  .box-name {
+    height: ${COMPOSITE_HEADER - 3}px;
+    line-height: ${COMPOSITE_HEADER - 3}px;
+    padding: 0 8px;
+    border-bottom: 1px solid #adb5bd;
+    font-weight: 700;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pin-row {
+    display: flex;
+    justify-content: space-between;
+    height: ${COMPOSITE_ROW}px;
+    line-height: ${COMPOSITE_ROW}px;
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+`;
+
+const Label = styled.div`
+  position: absolute;
+  padding: 2px;
+  border: 2px solid black;
+  border-radius: 5px;
+  background: white;
+  font-weight: bold;
+  font-size: larger;
+  white-space: nowrap;
+`;
+
+const SelectionOutline = styled.div`
+  position: absolute;
+  border: 2px dashed #0d6efd;
+  border-radius: 6px;
+  background: rgba(13, 110, 253, 0.06);
+  pointer-events: none;
+  z-index: 4;
+`;
+
+const Marquee = styled.div`
+  position: absolute;
+  border: 1px dashed #0d6efd;
+  background: rgba(13, 110, 253, 0.1);
+  pointer-events: none;
+  z-index: 30;
+`;
+
+const SelectionBar = styled.div`
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 8px;
+  background: #212529;
+  color: white;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+`;
+
+const EmptyHint = styled.div`
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 340px;
+  color: #495057;
+  text-align: center;
+  pointer-events: none;
+`;
+
 const ViewControls = styled.div`
   position: absolute;
   left: 8px;
   bottom: 8px;
   z-index: 20;
-`;
-
-const Toolbox = styled.div`
-  flex: 0 0 auto;
-  width: clamp(170px, 16vw, 230px);
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border: solid #444853;
-  border-radius: 10px 0 0 10px;
-  background: #444853;
-`;
-
-const Buttons = styled.div`
-  display: flex;
-  flex-direction: row;
-
-  & > .btn {
-    flex: 1 1 0;
-  }
-`;
-
-const InfoPill = styled.span`
-  z-index: 50;
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: larger;
-`;
-
-const LogoIcon = styled.img`
-  display: block;
-  max-width: 90%;
-  max-height: 100%;
-  object-fit: contain;
-`;
-
-const GateIcon = styled.img`
-  width: 100%;
-`;
-
-const ListItem = styled.li`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  background: #b3b3b3;
-  position: relative;
-  cursor: grab;
-  user-select: none;
-`;
-
-const LeftItem = styled.div`
-  white-space: nowrap;
-`;
-
-const RightItem = styled.div`
-  flex: 0 0 64px;
-  width: 64px;
-`;
-
-const Scrollable = styled.ul`
-  flex: 1 1 auto;
-  min-height: 0;
-  margin: 0;
-  overflow: auto;
-  scrollbar-width: none;
-  &::-webkit-scrollbar {
-    display: none;
-  }
-`;
-
-const Node = styled.button`
-  font-size: 10px;
-  width: 20px;
-  height: 20px;
-  border: solid black;
-  border-radius: 50%;
-  background: #25a07f;
-  color: #25a07f;
-  display: inline-block;
-  cursor: crosshair;
-  z-index: 10;
 `;
 
 const HelpButton = styled.button`
@@ -220,136 +301,6 @@ const HelpGrid = styled.div`
   }
 `;
 
-const ToolBoxImgDiv = styled.div`
-  position: relative;
-  flex: 0 1 30%;
-  min-height: 0;
-  padding: 8px 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  user-drag: none;
-  -webkit-user-drag: none;
-  user-select: none;
-  -moz-user-select: none;
-  -webkit-user-select: none;
-  -ms-user-select: none;
-`;
-
-const TooltipDiv = styled.div`
-  position: relative;
-  flex: 0 1 30%;
-  min-height: 0;
-  overflow: hidden;
-  padding: 8px;
-
-  color: white;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-`;
-
-const TooltipTable = styled.table`
-  width: 100%;
-  table-layout: fixed;
-  background-color: rgba(255, 255, 255, 0.3);
-`;
-
-const TooltipTableHead = styled.th`
-  text-align: center;
-  font-weight: 500;
-  color: #fff;
-  text-transform: uppercase;
-`;
-
-const TooltipTableData = styled.td`
-  text-align: center;
-  font-weight: 300;
-  color: #fff;
-  border-bottom: solid 1px rgba(255, 255, 255, 0.1);
-`;
-
-// Image List
-const ImageList = [
-  {
-    name: "Output",
-    type: "LED",
-    src: LEDOff,
-  },
-  {
-    name: "Input",
-    type: "INPUT",
-    src: SwitchOff,
-  },
-  {
-    name: "AND gate",
-    type: "AND",
-    src: ANDGate,
-  },
-  {
-    name: "NOT gate",
-    type: "NOT",
-    src: NOTGate,
-  },
-  {
-    name: "OR gate",
-    type: "OR",
-    src: ORGate,
-  },
-  {
-    name: "XOR gate",
-    type: "XOR",
-    src: XORGate,
-  },
-  {
-    name: "LED-ON",
-    type: "LED",
-    src: LEDOn,
-  },
-  {
-    name: "INPUT-ON",
-    type: "INPUT",
-    src: SwitchOn,
-  },
-  {
-    name: "NAND gate",
-    type: "NAND",
-    src: NANDGate,
-  },
-  {
-    name: "NOR gate",
-    type: "NOR",
-    src: NORGate,
-  },
-  {
-    name: "XNOR gate",
-    type: "XNOR",
-    src: XNORGate,
-  },
-];
-
-// Custom drag-data keys. The component type travels with the drag so it never
-// has to be guessed from the image URL, whose name carries a build hash.
-const DRAG_SRC = "application/x-puzzling-logic-src";
-const DRAG_TYPE = "application/x-puzzling-logic-type";
-const DRAG_ID = "application/x-puzzling-logic-id";
-
-
-// SVG layer for wires, in world coordinates beneath the components. It's a
-// 1px box with overflow visible so it draws wherever the wires go.
-const Wires = styled.svg`
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 1;
-`;
-
 interface View {
   x: number;
   y: number;
@@ -362,7 +313,7 @@ const clampZoom = (zoom: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
 // The view that fits every component into an area of the given size.
-function fitView(items: any[], width: number, height: number): View {
+function fitView(items: BoardItem[], width: number, height: number): View {
   if (items.length === 0) return { x: 0, y: 0, zoom: 1 };
   let left = Infinity;
   let top = Infinity;
@@ -406,11 +357,16 @@ function wirePath(points: Point[]) {
     .join(" ");
 }
 
-interface CircuitComponentProps {
-  item: any;
+const componentOf = (pinId: string) => parsePin(pinId)?.componentId ?? "";
+
+const byPosition = (a: BoardItem, b: BoardItem) => a.y - b.y || a.x - b.x;
+
+interface BoardPartProps {
+  item: BoardItem;
   onToggleInput: (id: string) => void;
-  onDelete: (event: React.MouseEvent<HTMLImageElement>) => void;
-  onHover: (type: string) => void;
+  onToggleSelected: (id: string) => void;
+  onDelete: (id: string) => void;
+  onHover: (hovered: Hovered) => void;
   onLeave: () => void;
   onDragStart: (
     event: React.DragEvent<HTMLElement>,
@@ -420,68 +376,101 @@ interface CircuitComponentProps {
   ) => void;
 }
 
-// A placed circuit component and its label. Defined at module level so React
-// keeps the same component type between renders instead of remounting every
-// gate each time Play re-renders.
-const CircuitComponent = ({
+// A placed part and its label. Defined at module level so React keeps the
+// same component type between renders instead of remounting every part.
+const BoardPart = ({
   item,
   onToggleInput,
+  onToggleSelected,
   onDelete,
   onHover,
   onLeave,
   onDragStart,
-}: CircuitComponentProps) => {
-  const imgSrc =
-    item.type === "LED" && item.outputHigh ? ImageList[6].src : item.src;
+}: BoardPartProps) => {
+  const handleClick = (event: React.MouseEvent) => {
+    if (event.shiftKey) onToggleSelected(item.id);
+    else if (item.type === "INPUT") onToggleInput(item.id);
+  };
+  const handleAuxClick = (event: React.MouseEvent) => {
+    event.preventDefault();
+    if (event.button === 1) onDelete(item.id);
+  };
 
-  // Labels for example circuits.
-  const labelXOffset =
-    item.type === "INPUT"
-      ? item.x - 65 - item.label?.length * 8.5
-      : item.x + 60;
-  const labelVisible = item.label?.length > 0;
+  if (item.composite) {
+    const box = componentBox(item);
+    const { inputs, outputs, defId, name } = item.composite;
+    const rows = Math.max(inputs.length, outputs.length, 1);
+    return (
+      <CompositeBox
+        className="board-part"
+        draggable
+        style={{
+          left: box.left,
+          top: box.top,
+          width: box.right - box.left,
+          height: box.bottom - box.top,
+        }}
+        onDragStart={(event) => onDragStart(event, defId, item.id, item.type)}
+        onClick={handleClick}
+        onAuxClick={handleAuxClick}
+        onMouseEnter={() => onHover({ type: item.type, defId })}
+        onMouseLeave={onLeave}
+      >
+        <div className="box-name" title={name}>
+          {name}
+        </div>
+        {Array.from({ length: rows }, (_, k) => (
+          <div className="pin-row" key={k}>
+            <span>{inputs[k] ?? ""}</span>
+            <span>{outputs[k] ?? ""}</span>
+          </div>
+        ))}
+      </CompositeBox>
+    );
+  }
+
+  let icon = PART_BY_TYPE.get(item.type)?.icon ?? item.src;
+  if (item.type === "LED" && item.outputHigh) icon = LED_ON_ICON;
+  if (item.type === "INPUT")
+    icon = item.outputHigh ? SWITCH_ON_ICON : SWITCH_OFF_ICON;
 
   return (
     <>
       <img
         id={item.id}
-        className="compo"
-        src={imgSrc}
+        className="board-part"
+        src={icon}
+        alt={PART_BY_TYPE.get(item.type)?.name ?? item.type}
         draggable
         style={{
           position: "absolute",
           height: "50px",
           left: item.x - 50,
           top: item.y - 25,
-          cursor: "move",
+          cursor: item.type === "INPUT" ? "pointer" : "move",
           zIndex: 5,
         }}
-        onDragStart={(event) => onDragStart(event, imgSrc, item.id, item.type)}
-        onClick={
-          item.type === "INPUT" ? () => onToggleInput(item.id) : undefined
+        onDragStart={(event) =>
+          onDragStart(event, icon ?? "", item.id, item.type)
         }
-        onAuxClick={onDelete}
-        onMouseEnter={() => onHover(item.type)}
+        onClick={handleClick}
+        onAuxClick={handleAuxClick}
+        onMouseEnter={() => onHover({ type: item.type })}
         onMouseLeave={onLeave}
       />
-      {labelVisible ? (
-        <div
-          className="component-label"
+      {item.label ? (
+        <Label
+          className="board-part"
           style={{
-            position: "absolute",
-            left: labelXOffset,
+            left:
+              item.type === "INPUT"
+                ? item.x - 65 - item.label.length * 8.5
+                : item.x + 60,
             top: item.y - 14,
-            fontWeight: "bold",
-            fontSize: "larger",
-            whiteSpace: "nowrap",
-            textAlign: "right",
-            border: "2px solid black",
-            borderRadius: "5px",
-            padding: "2px",
-            background: "white",
           }}
-          dangerouslySetInnerHTML={{ __html: item.label }}
-        ></div>
+        >
+          {item.label}
+        </Label>
       ) : null}
     </>
   );
@@ -494,39 +483,74 @@ interface Props {
 }
 
 const Play: React.FC<Props> = (props) => {
-  // Get states of various things
-  const [circuit, setCircuit] = useState<any[]>([]);
-  const [arrows, setArrows] = useState<any[]>([]);
+  const [circuit, setCircuit] = useState<BoardItem[]>([]);
+  const [arrows, setArrows] = useState<Wire[]>([]);
+  const [defs, setDefs] = useState<CompositeDef[]>(loadLibrary);
   const [start, setStart] = useState<string>("");
-  const [toolDrag, setToolDrag] = useState<boolean>(false);
+  const [linked, setLinked] = useState<string[]>([]);
   const [running, setRunning] = useState<boolean>(false);
   const [isHelpHidden, setIsHelpHidden] = useState(true);
-  const [tooltipShow, setTooltipShow] = useState<string>("");
+  const [hovered, setHovered] = useState<Hovered | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [panning, setPanning] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [marquee, setMarquee] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+
   const playAreaRef = useRef<HTMLDivElement>(null);
   const tooSmall = useMediaQuery(SMALL_SCREEN_QUERY);
   // An example waiting to be fitted to the screen once the board is shown.
-  const pendingFit = useRef<any[] | null>(null);
-
-  // The simulation runs on a timer, so it reads the current circuit through
-  // these refs rather than whatever it was when Run was pressed. That's what
-  // lets parts be moved and inputs toggled while it runs.
-  const circuitRef = useRef(circuit);
-  const arrowsRef = useRef(arrows);
-  circuitRef.current = circuit;
-  arrowsRef.current = arrows;
-  const panStart = useRef<{
+  const pendingFit = useRef<BoardItem[] | null>(null);
+  // The pointer gesture in progress on the empty board.
+  const gesture = useRef<{
+    mode: "pan" | "select";
     pointerX: number;
     pointerY: number;
     view: View;
+    moved: boolean;
   } | null>(null);
+  // Where on a part the pointer grabbed it, so a move keeps that spot under
+  // the pointer instead of jumping.
+  const grabOffset = useRef({ x: 0, y: 0 });
 
-  // Wire routes depend only on where components are and what connects to
-  // what, not on signal state, so they're recomputed only when that changes
-  // and not on every simulation tick.
+  const defMap = useMemo(
+    () => new Map(defs.map((def) => [def.id, def])),
+    [defs]
+  );
+  useEffect(() => saveLibrary(defs), [defs]);
+
+  // The simulation runs on a timer, so it reads the current circuit through
+  // refs rather than whatever it was when Run was pressed. That's what lets
+  // the circuit be edited while it runs.
+  const circuitRef = useRef(circuit);
+  circuitRef.current = circuit;
+
+  // The flattened circuit only changes when parts or wires do, not on every
+  // tick, so it's rebuilt only then.
+  const structureKey = JSON.stringify([
+    circuit.map((item) => [item.id, item.type, item.composite?.defId ?? ""]),
+    arrows.map((arrow) => [arrow.start, arrow.end]),
+  ]);
+  const netlist = useMemo(
+    () => buildNetlist(circuit, arrows, defMap),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [structureKey, defMap]
+  );
+  const netlistRef = useRef(netlist);
+  netlistRef.current = netlist;
+  // Signal on every output pin, kept between ticks so feedback loops (latches,
+  // oscillators) remember their state.
+  const signalsRef = useRef(new Map<string, boolean>());
+
+  // Wire routes depend only on where parts are and what connects to what,
+  // not on signal state, so they're recomputed only when that changes.
   const geometryKey = JSON.stringify([
-    circuit.map((item) => [item.id, item.type, item.x, item.y]),
+    circuit.map((item) => [item.id, item.type, item.x, item.y, item.composite]),
     arrows.map((arrow) => [arrow.key, arrow.start, arrow.end]),
   ]);
   const wireLayout = useMemo(
@@ -606,859 +630,443 @@ const Play: React.FC<Props> = (props) => {
     return () => area.removeEventListener("wheel", onWheel);
   }, [isHelpHidden, tooSmall]);
 
-  // Dragging empty canvas pans the view.
-  const handlePanStart = (event: React.PointerEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
-    if (event.button !== 0) return;
-    if (target.closest("img, button, .component-label")) return;
-    panStart.current = {
-      pointerX: event.clientX,
-      pointerY: event.clientY,
-      view,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setPanning(true);
-  };
+  // ---- Simulation
 
-  const handlePanMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const startPan = panStart.current;
-    if (!startPan) return;
-    setView({
-      ...startPan.view,
-      x: startPan.view.x + event.clientX - startPan.pointerX,
-      y: startPan.view.y + event.clientY - startPan.pointerY,
-    });
-  };
+  function simLogic() {
+    const net = netlistRef.current;
+    const signals = signalsRef.current;
+    const switches = new Map(
+      circuitRef.current
+        .filter((item) => item.type === "INPUT")
+        .map((item) => [item.id, item.outputHigh])
+    );
+    step(net, signals, (id) => switches.get(id) ?? false);
 
-  const handlePanEnd = () => {
-    panStart.current = null;
-    setPanning(false);
-  };
+    // Write back only LED states and wire signals, so anything changed since
+    // this tick read the state (a part moved, an input toggled) is kept.
+    setCircuit((previous) =>
+      previous.map((item) => {
+        if (item.type !== "LED") return item;
+        const on = pinValue(net, signals, `${item.id}-input0`);
+        return on === item.outputHigh ? item : { ...item, outputHigh: on };
+      })
+    );
+    setArrows((previous) =>
+      previous.map((arrow) => {
+        const on = Boolean(signals.get(net.resolve(arrow.start)));
+        return on === arrow.active ? arrow : { ...arrow, active: on };
+      })
+    );
+  }
 
-  // Used to run the circuit simulation constantly when started.
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(simLogic, 500);
     return () => clearInterval(timer);
   }, [running]);
 
-  // Triggered when drag starts
+  // ---- Adding, moving and removing parts
+
   const dragStartHandler = (
     event: React.DragEvent<HTMLElement>,
-    data: string,
+    src: string,
     id: string,
     type: string
   ) => {
-    event.dataTransfer.setData(DRAG_SRC, data);
+    event.dataTransfer.setData(DRAG_SRC, src);
     event.dataTransfer.setData(DRAG_TYPE, type);
     event.dataTransfer.setData(DRAG_ID, id);
-  };
-
-  // Triggered when dropping
-  const dropHandler = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const data = event.dataTransfer.getData(DRAG_SRC);
-    const type = event.dataTransfer.getData(DRAG_TYPE);
-    const sentID = event.dataTransfer.getData(DRAG_ID);
-
-    if (event.currentTarget.id === "playArea") {
-      const { x: xPos, y: yPos } = toWorld(event.clientX, event.clientY);
-      // Anything not dragged from the toolbox or the canvas (the GitHub
-      // logo, an image from another tab, selected text) has no type.
-      const isGate = nodeOffset.some((offset) => offset.type === type);
-
-      const existingItemIndex = circuit.findIndex(
-        (item) =>
-          item.type === type && item.addedToPlayArea && item.id === sentID
-      );
-
-      if (isGate) {
-        // If it exists and has been added to the playArea before, update
-        // its x and y values. Moving works while the circuit runs.
-        if (existingItemIndex !== -1 && toolDrag === false) {
-          setCircuit((previous) =>
-            previous.map((item) =>
-              item.id === sentID ? { ...item, x: xPos, y: yPos } : item
-            )
-          );
-        } else if (!running) {
-          // If it doesn't exist or hasn't been added to the playArea before,
-          // create a new item with a new UUID and set addedToPlayArea to true
-          addComponent(type, data, xPos, yPos);
-          setToolDrag(false);
-        }
-      }
+    const item = circuit.find((part) => part.id === id);
+    if (item && playAreaRef.current) {
+      const pointer = toWorld(event.clientX, event.clientY);
+      grabOffset.current = { x: item.x - pointer.x, y: item.y - pointer.y };
+    } else {
+      grabOffset.current = { x: 0, y: 0 };
     }
   };
 
   const addComponent = (type: string, src: string, x: number, y: number) => {
-    setCircuit((previous) => [
-      ...previous,
-      {
-        id: uuidv4(),
-        type: type,
-        src: src,
-        x: x,
-        y: y,
-        addedToPlayArea: true,
-        outputHigh: type === "NOT",
-      },
-    ]);
+    const id = uuidv4();
+    if (type === "COMPOSITE") {
+      const def = defMap.get(src);
+      if (!def) return;
+      setCircuit((previous) => [
+        ...previous,
+        {
+          id,
+          type,
+          x,
+          y,
+          outputHigh: false,
+          composite: {
+            defId: def.id,
+            name: def.name,
+            inputs: def.inputs.map((port) => port.label),
+            outputs: def.outputs.map((port) => port.label),
+          },
+        },
+      ]);
+    } else {
+      setCircuit((previous) => [
+        ...previous,
+        { id, type, src, x, y, outputHigh: type === "NOT" },
+      ]);
+    }
+  };
+
+  const dropHandler = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const src = event.dataTransfer.getData(DRAG_SRC);
+    const type = event.dataTransfer.getData(DRAG_TYPE);
+    const sentID = event.dataTransfer.getData(DRAG_ID);
+    // Anything not dragged from the toolbox or the board (the GitHub logo, an
+    // image from another tab, selected text) has no known type.
+    if (!PART_BY_TYPE.has(type) && type !== "COMPOSITE") return;
+
+    const pointer = toWorld(event.clientX, event.clientY);
+    const existing = circuit.find((item) => item.id === sentID);
+    if (existing) {
+      // Moving a selected part moves the whole selection with it.
+      const dx = pointer.x + grabOffset.current.x - existing.x;
+      const dy = pointer.y + grabOffset.current.y - existing.y;
+      const group = selected.has(existing.id) ? selected : new Set([existing.id]);
+      setCircuit((previous) =>
+        previous.map((item) =>
+          group.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item
+        )
+      );
+    } else {
+      addComponent(type, src, pointer.x, pointer.y);
+    }
   };
 
   // Clicking a toolbox item adds it to the middle of the view. Repeated
   // clicks are staggered so new parts don't land exactly on top of each other.
   const addFromToolbox = (type: string, src: string) => {
     const area = playAreaRef.current;
-    if (running || !area) return;
+    if (!area) return;
     const rect = area.getBoundingClientRect();
     const centre = toWorld(
       rect.left + rect.width / 2,
       rect.top + rect.height / 2
     );
     const stagger = (circuit.length % 5) * 30;
-    addComponent(type, src, centre.x + stagger, centre.y + stagger);
+    addComponent(type, src, centre.x - 20 + stagger, centre.y - 10 + stagger);
   };
 
-  // This makes box become droppable
-  const allowDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
+  const removeComponents = (ids: Set<string>) => {
+    if (ids.size === 0) return;
+    setCircuit((previous) => previous.filter((item) => !ids.has(item.id)));
+    setArrows((previous) =>
+      previous.filter(
+        (arrow) =>
+          !ids.has(componentOf(arrow.start)) && !ids.has(componentOf(arrow.end))
+      )
+    );
+    setSelected((previous) => {
+      const next = new Set(previous);
+      ids.forEach((id) => next.delete(id));
+      return next;
+    });
+    setHovered(null);
   };
 
-  // Reset play area
-  function resetPlay() {
-    setCircuit((previous) => []);
-    setArrows((previous) => []);
-  }
-
-  // Called when user starts dragging from start node.
-  const handleNodeStart = (event: React.MouseEvent<HTMLButtonElement>) => {
-    const target = event.target as HTMLElement;
-    setStart(target.id);
-  };
-
-  // Connects start to end node.
-  const handleNodeEnd = (event: React.MouseEvent<HTMLButtonElement>) => {
-    if (!running) {
-      const target = event.target as HTMLElement;
-      // Only connect when a drag actually started on an output node, and
-      // don't add the same connection twice.
-      const isDuplicate = arrows.some(
-        (arrow) => arrow.start === start && arrow.end === target.id
-      );
-      if (start !== "" && start !== target.id && !isDuplicate) {
-        const startBtn = document.getElementById(start);
-        const endBtn = document.getElementById(target.id);
-        if (startBtn) {
-          startBtn.style.backgroundColor = "yellow";
-          startBtn.style.color = "yellow";
-        }
-        if (endBtn) {
-          endBtn.style.backgroundColor = "yellow";
-          endBtn.style.color = "yellow";
-        }
-
-        setArrows((previous) => [
-          ...previous,
-          { start: start, end: target.id, active: false, key: uuidv4() },
-        ]);
-        setTimeout(() => {
-          if (startBtn) {
-            startBtn.style.backgroundColor = "#25a07f";
-            startBtn.style.color = "#25a07f";
-          }
-          if (endBtn) {
-            endBtn.style.backgroundColor = "#25a07f";
-            endBtn.style.color = "#25a07f";
-          }
-        }, 1000);
-      }
-
-      setStart("");
+  const clearBoard = () => {
+    if (
+      circuit.length > 0 &&
+      !window.confirm("Clear the board? This removes every part and wire.")
+    ) {
+      return;
     }
+    setRunning(false);
+    setCircuit([]);
+    setArrows([]);
+    setSelected(new Set());
+    signalsRef.current = new Map();
+  };
+
+  // Toggle output for input components; takes effect on the next tick.
+  const switchInput = (id: string) => {
+    setCircuit((previous) =>
+      previous.map((item) =>
+        item.id === id ? { ...item, outputHigh: !item.outputHigh } : item
+      )
+    );
+  };
+
+  // ---- Wiring
+
+  // Called when the user starts dragging from an output node.
+  const handleNodeStart = (event: React.MouseEvent<HTMLButtonElement>) => {
+    setStart(event.currentTarget.id);
+  };
+
+  // Connects the pending output node to this input node.
+  const handleNodeEnd = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const end = event.currentTarget.id;
+    const isDuplicate = arrows.some(
+      (arrow) => arrow.start === start && arrow.end === end
+    );
+    if (start !== "" && start !== end && !isDuplicate) {
+      setArrows((previous) => [
+        ...previous,
+        { start, end, active: false, key: uuidv4() },
+      ]);
+      // Briefly highlight the two nodes just joined.
+      const pair = [start, end];
+      setLinked(pair);
+      setTimeout(
+        () => setLinked((now) => (now === pair ? [] : now)),
+        1000
+      );
+    }
+    setStart("");
   };
 
   // A mouse-up that didn't land on an input node abandons the pending
   // connection, so a later click on an input doesn't wire it to a stale output.
   const clearPendingConnection = () => {
-    if (start !== "") {
-      setStart("");
-    }
+    if (start !== "") setStart("");
   };
 
-  // Clear all connections from selected node.
-  const handleClearConnections = (
-    event: React.MouseEvent<HTMLButtonElement>
-  ) => {
+  // Middle-clicking a node removes every wire attached to it.
+  const handleClearConnections = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
-    if (!running && event.button === 1) {
-      const target = event.target as HTMLElement;
-      const arrowsToKeep = arrows.filter(
-        (item) => !(item.start === target.id || item.end === target.id)
-      );
-
-      setArrows(arrowsToKeep);
-    }
-  };
-
-  // Set node buttons
-  function setupNodes(type: string, componentInd: string, itemPos: number[]) {
-    let index = 0;
-    for (let i = 0; i < nodeOffset.length; i++) {
-      if (nodeOffset[i].type === type) {
-        index = i;
-      }
-    }
-    var returnArr = [];
-    if (typeof nodeOffset[index].inputs !== "undefined") {
-      returnArr.push(
-        <Node
-          key="input0"
-          id={componentInd.toString() + "-input0"}
-          onMouseUp={handleNodeEnd}
-          style={{
-            position: "absolute",
-            left: itemPos[0] + nodeOffset[index].inputs!.x1,
-            top: itemPos[1] + nodeOffset[index].inputs!.y1,
-          }}
-          onAuxClick={handleClearConnections}
-        >
-          B
-        </Node>
-      );
-      if (typeof nodeOffset[index].inputs!.y2 !== "undefined") {
-        returnArr.push(
-          <Node
-            key="input1"
-            id={componentInd.toString() + "-input1"}
-            onMouseUp={handleNodeEnd}
-            style={{
-              position: "absolute",
-              left: itemPos[0] + nodeOffset[index].inputs!.x2!,
-              top: itemPos[1] + nodeOffset[index].inputs!.y2!,
-            }}
-            onAuxClick={handleClearConnections}
-          >
-            B
-          </Node>
-        );
-      }
-    }
-    if (typeof nodeOffset[index].outputs !== "undefined") {
-      returnArr.push(
-        <Node
-          key="output0"
-          id={componentInd.toString() + "-output0"}
-          onMouseDown={handleNodeStart}
-          style={{
-            position: "absolute",
-            left: itemPos[0] + nodeOffset[index].outputs!.x1,
-            top: itemPos[1] + nodeOffset[index].outputs!.y1,
-          }}
-          onAuxClick={handleClearConnections}
-        >
-          B
-        </Node>
-      );
-    }
-
-    return returnArr;
-  }
-
-  // Topological sort function for setting the order in which nodes are processed during simulation. This makes sure the signal stays "true" from input to output.
-  function topologicalSort(circuit: any[], arrows: any[]) {
-    // Create an adjacency list to represent the DAG (directed acyclic graph)
-    let graph: { [key: string]: any } = {};
-    circuit.forEach((item) => {
-      graph[item.id] = [];
-    });
-    arrows.forEach((arrow) => {
-      const from = arrow.start.slice(0, 36);
-      const to = arrow.end.slice(0, 36);
-      // Ignore connections whose components no longer exist.
-      if (graph[from] && graph[to]) {
-        graph[from].push(to);
-      }
-    });
-
-    // Perform DFS on the DAG
-    let visited: Set<Object> = new Set();
-    let stack: any[] = [];
-
-    for (let node in graph) {
-      if (!visited.has(node)) {
-        dfs(node, visited, stack, graph);
-      }
-    }
-
-    // Return the topological order
-    return stack.reverse();
-  }
-
-  function dfs(
-    node: string,
-    visited: Set<Object>,
-    stack: any[],
-    graph: { [key: string]: any }
-  ) {
-    // Depth first search algorithm
-    visited.add(node);
-    for (let neighbor of graph[node]) {
-      if (!visited.has(neighbor)) {
-        dfs(neighbor, visited, stack, graph);
-      }
-    }
-    stack.push(node);
-  }
-
-  // Simulate logical operations for the circuit.
-  function simLogic() {
-    // Work on copies of the latest state.
-    let updatedArrows = arrowsRef.current.map((arrow) => ({ ...arrow }));
-    let updatedCircuit = [...circuitRef.current];
-
-    let topoOrder = topologicalSort(updatedCircuit, updatedArrows);
-
-    for (let i = 0; i < topoOrder.length; i++) {
-      let item = updatedCircuit.find((item) => item.id === topoOrder[i]);
-
-      // Process logic for inputs
-
-      if (item.type === "INPUT") {
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = item.outputHigh;
-            }
-          }
-        }
-      }
-      // Process logic for AND
-      if (item.type === "AND") {
-        let inputArrows0 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let inputArrows1 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input1" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = inputArrows0 && inputArrows1;
-            }
-          }
-        }
-      }
-
-      // Process logic for NAND
-      if (item.type === "NAND") {
-        let inputArrows0 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let inputArrows1 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input1" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = !(inputArrows0 && inputArrows1);
-            }
-          }
-        }
-      }
-
-      // Process logic for NOT
-      if (item.type === "NOT") {
-        let inputArrows = updatedArrows.filter(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        const isActive = inputArrows.length > 0;
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (updatedArrows[k].start === outputArrows[j].start) {
-              updatedArrows[k].active = !(isActive && item.outputHigh);
-            }
-          }
-        }
-      }
-
-      // Process logic for OR
-      if (item.type === "OR") {
-        let inputArrows0 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let inputArrows1 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input1" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = inputArrows0 || inputArrows1;
-            }
-          }
-        }
-      }
-
-      // Process logic for NOR
-      if (item.type === "NOR") {
-        let inputArrows0 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let inputArrows1 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input1" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = !(inputArrows0 || inputArrows1);
-            }
-          }
-        }
-      }
-
-      // Process logic for XOR
-      if (item.type === "XOR") {
-        let inputArrows0 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let inputArrows1 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input1" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = inputArrows0 != inputArrows1;
-            }
-          }
-        }
-      }
-
-      // Process logic for XNOR
-      if (item.type === "XNOR") {
-        let inputArrows0 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-        let inputArrows1 = updatedArrows.some(
-          (arrow) => arrow.end === item.id + "-input1" && arrow.active === true
-        );
-        let outputArrows = updatedArrows.filter(
-          (arrow) => arrow.start === item.id + "-output0"
-        );
-
-        for (let j = 0; j < outputArrows.length; j++) {
-          for (let k = 0; k < updatedArrows.length; k++) {
-            if (
-              updatedArrows[k].start === outputArrows[j].start ||
-              updatedArrows[k].end === outputArrows[j].end
-            ) {
-              updatedArrows[k].active = !(inputArrows0 != inputArrows1);
-            }
-          }
-        }
-      }
-
-      // Process logic for LEDs
-
-      if (item.type === "LED") {
-        let inputArrows = updatedArrows.filter(
-          (arrow) => arrow.end === item.id + "-input0" && arrow.active === true
-        );
-
-        if (inputArrows.length > 0) {
-          updatedCircuit = updatedCircuit.map((comp) =>
-            comp.id === item.id ? { ...comp, outputHigh: true } : { ...comp }
-          );
-        } else if (inputArrows.length === 0) {
-          updatedCircuit = updatedCircuit.map((comp) =>
-            comp.id === item.id ? { ...comp, outputHigh: false } : { ...comp }
-          );
-        }
-      }
-    }
-    // Write back only the wire signals and LED states. Anything else, such as
-    // a part moved or an input toggled since this tick read the state, is
-    // kept.
-    const activeByKey = new Map(
-      updatedArrows.map((arrow) => [arrow.key, arrow.active])
-    );
-    const ledHigh = new Map(
-      updatedCircuit
-        .filter((comp) => comp.type === "LED")
-        .map((comp) => [comp.id, comp.outputHigh])
-    );
+    if (event.button !== 1) return;
+    const id = event.currentTarget.id;
     setArrows((previous) =>
-      previous.map((arrow) =>
-        activeByKey.has(arrow.key) && activeByKey.get(arrow.key) !== arrow.active
-          ? { ...arrow, active: activeByKey.get(arrow.key) }
-          : arrow
-      )
-    );
-    setCircuit((previous) =>
-      previous.map((comp) =>
-        ledHigh.has(comp.id) && ledHigh.get(comp.id) !== comp.outputHigh
-          ? { ...comp, outputHigh: ledHigh.get(comp.id) }
-          : comp
-      )
-    );
-  }
-
-  // Toggle output for input components. Works while the circuit runs; the
-  // change takes effect on the next simulation tick.
-  const switchInput = (id: string) => {
-    setCircuit((previous) =>
-      previous.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              outputHigh: !item.outputHigh,
-              src: item.outputHigh ? ImageList[1].src : ImageList[7].src,
-            }
-          : item
-      )
+      previous.filter((arrow) => arrow.start !== id && arrow.end !== id)
     );
   };
 
-  // Delete selected circuit component.
-  const handleDeleteComponent = (event: React.MouseEvent<HTMLImageElement>) => {
-    event.preventDefault();
+  // ---- Selection
+
+  const toggleSelected = (id: string) => {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // Dragging empty board pans; Shift + drag draws a selection box; a plain
+  // click on empty board clears the selection.
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    if (!running && event.button === 1) {
-      const arrowsToKeep = arrows.filter(
-        (item) =>
-          !(
-            item.start.slice(0, 36) === target.id ||
-            item.end.slice(0, 36) === target.id
-          )
-      );
-      const circuitToKeep = circuit.filter((item) => !(item.id === target.id));
-
-      setArrows(arrowsToKeep);
-      setCircuit(circuitToKeep);
-    }
-  };
-
-  // For hiding and showing the help window.
-  const handleHideHelp = () => {
-    setIsHelpHidden(!isHelpHidden);
-  };
-
-  // Handlers for showing component tooltip on mouseover.
-  const handleMouseEnter = (item: string) => {
-    setTooltipShow(item);
-  };
-
-  const handleMouseLeave = () => {
-    setTooltipShow("");
-  };
-
-  // Tooltip view component.
-  const ComponentTooltip = () => {
-    if (tooltipShow == "Output" || tooltipShow == "LED") {
-      return (
-        <TooltipDiv>
-          <h2>Output LED</h2>
-          Lights up when receiving a signal.
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "Input" || tooltipShow == "INPUT") {
-      return (
-        <TooltipDiv>
-          <h2>Input Switch</h2>
-          Outputs a signal when turned on.
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "AND gate" || tooltipShow == "AND") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Only outputs when both inputs are high.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input A</TooltipTableHead>
-              <TooltipTableHead>Input B</TooltipTableHead>
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "NOT gate" || tooltipShow == "NOT") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Outputs the opposite of the input.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input </TooltipTableHead>
-
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "OR gate" || tooltipShow == "OR") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Outputs a signal when either input is high.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input A</TooltipTableHead>
-              <TooltipTableHead>Input B</TooltipTableHead>
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "XOR gate" || tooltipShow == "XOR") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Outputs a signal when only 1 of the inputs is high.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input A</TooltipTableHead>
-              <TooltipTableHead>Input B</TooltipTableHead>
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "NAND gate" || tooltipShow == "NAND") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Outputs a signal unless both inputs are high.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input A</TooltipTableHead>
-              <TooltipTableHead>Input B</TooltipTableHead>
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "NOR gate" || tooltipShow == "NOR") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Outputs a signal only when both inputs are low.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input A</TooltipTableHead>
-              <TooltipTableHead>Input B</TooltipTableHead>
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
-    }
-    if (tooltipShow == "XNOR gate" || tooltipShow == "XNOR") {
-      return (
-        <TooltipDiv>
-          <h2>{tooltipShow}</h2>
-          Outputs a signal when both inputs are high or both inputs are low.
-          <br />
-          <TooltipTable>
-            <thead>
-              <TooltipTableHead>Input A</TooltipTableHead>
-              <TooltipTableHead>Input B</TooltipTableHead>
-              <TooltipTableHead>Output</TooltipTableHead>
-            </thead>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-              <TooltipTableData>0</TooltipTableData>
-            </tr>
-            <tr>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-              <TooltipTableData>1</TooltipTableData>
-            </tr>
-          </TooltipTable>
-        </TooltipDiv>
-      );
+    if (event.button !== 0) return;
+    if (target.closest(".board-part, button, .selection-bar")) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    gesture.current = {
+      mode: event.shiftKey ? "select" : "pan",
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      view,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.shiftKey) {
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      setMarquee({ x0: x, y0: y, x1: x, y1: y });
     } else {
-      return null;
+      setPanning(true);
     }
   };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const current = gesture.current;
+    if (!current) return;
+    const dx = event.clientX - current.pointerX;
+    const dy = event.clientY - current.pointerY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) current.moved = true;
+    if (current.mode === "pan") {
+      setView({ ...current.view, x: current.view.x + dx, y: current.view.y + dy });
+    } else {
+      const rect = event.currentTarget.getBoundingClientRect();
+      setMarquee((box) =>
+        box
+          ? { ...box, x1: event.clientX - rect.left, y1: event.clientY - rect.top }
+          : box
+      );
+    }
+  };
+
+  const handlePointerUp = () => {
+    const current = gesture.current;
+    gesture.current = null;
+    setPanning(false);
+    if (!current) return;
+    if (current.mode === "select" && marquee) {
+      const toWorldLocal = (x: number, y: number) => ({
+        x: (x - view.x) / view.zoom,
+        y: (y - view.y) / view.zoom,
+      });
+      const a = toWorldLocal(marquee.x0, marquee.y0);
+      const b = toWorldLocal(marquee.x1, marquee.y1);
+      const left = Math.min(a.x, b.x);
+      const right = Math.max(a.x, b.x);
+      const top = Math.min(a.y, b.y);
+      const bottom = Math.max(a.y, b.y);
+      const hits = circuit.filter((item) => {
+        const box = componentBox(item);
+        return (
+          box.left < right && box.right > left && box.top < bottom && box.bottom > top
+        );
+      });
+      setSelected((previous) => {
+        const next = new Set(previous);
+        hits.forEach((item) => next.add(item.id));
+        return next;
+      });
+      setMarquee(null);
+    } else if (current.mode === "pan" && !current.moved) {
+      setSelected(new Set());
+    }
+  };
+
+  // Keyboard: Delete removes the selection, Escape clears it, Ctrl/Cmd+A
+  // selects everything.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (dialogOpen || target.closest("input, textarea, select")) return;
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (selected.size > 0) {
+          event.preventDefault();
+          removeComponents(selected);
+        }
+      } else if (event.key === "Escape") {
+        setSelected(new Set());
+      } else if ((event.ctrlKey || event.metaKey) && event.key === "a") {
+        if (tooSmall || !isHelpHidden) return;
+        event.preventDefault();
+        setSelected(new Set(circuit.map((item) => item.id)));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  // ---- Composite components
+
+  const selectedItems = circuit.filter((item) => selected.has(item.id));
+  const toPort = (item: BoardItem): PortDraft => ({
+    componentId: item.id,
+    label: item.label ?? "",
+  });
+  const portInputs = selectedItems
+    .filter((item) => item.type === "INPUT")
+    .sort(byPosition)
+    .map(toPort);
+  const portOutputs = selectedItems
+    .filter((item) => item.type === "LED")
+    .sort(byPosition)
+    .map(toPort);
+
+  const createComponent = (result: MakeComponentResult) => {
+    const ids = new Set(selectedItems.map((item) => item.id));
+    const def: CompositeDef = {
+      id: uuidv4(),
+      name: result.name,
+      inputs: result.inputs,
+      outputs: result.outputs,
+      components: selectedItems.map(
+        ({ id, type, x, y, outputHigh, label, composite }) => ({
+          id,
+          type,
+          x,
+          y,
+          outputHigh,
+          label,
+          composite,
+        })
+      ),
+      wires: arrows
+        .filter(
+          (arrow) =>
+            ids.has(componentOf(arrow.start)) && ids.has(componentOf(arrow.end))
+        )
+        .map(({ start, end }) => ({ start, end })),
+    };
+    setDefs((previous) => [...previous, def]);
+
+    if (result.replace) {
+      const left = Math.min(...selectedItems.map((item) => componentBox(item).left));
+      const top = Math.min(...selectedItems.map((item) => componentBox(item).top));
+      const instanceId = uuidv4();
+      setCircuit((previous) => [
+        ...previous.filter((item) => !ids.has(item.id)),
+        {
+          id: instanceId,
+          type: "COMPOSITE",
+          x: left + 50,
+          y: top + 25,
+          outputHigh: false,
+          composite: {
+            defId: def.id,
+            name: def.name,
+            inputs: def.inputs.map((port) => port.label),
+            outputs: def.outputs.map((port) => port.label),
+          },
+        },
+      ]);
+      setArrows((previous) =>
+        previous.filter(
+          (arrow) =>
+            !ids.has(componentOf(arrow.start)) && !ids.has(componentOf(arrow.end))
+        )
+      );
+      setSelected(new Set([instanceId]));
+    }
+    setDialogOpen(false);
+  };
+
+  const deleteDef = (defId: string) => {
+    const def = defMap.get(defId);
+    if (!def) return;
+    const usedBy = defs.filter((other) =>
+      other.components.some((part) => part.composite?.defId === defId)
+    );
+    if (usedBy.length > 0) {
+      window.alert(
+        `"${def.name}" is used inside ${usedBy
+          .map((other) => `"${other.name}"`)
+          .join(", ")}. Delete ${usedBy.length === 1 ? "that" : "those"} first.`
+      );
+      return;
+    }
+    const onBoard = circuit.filter((item) => item.composite?.defId === defId);
+    const message =
+      `Delete the component "${def.name}"?` +
+      (onBoard.length > 0
+        ? ` The ${onBoard.length} on the board will be removed too.`
+        : "");
+    if (!window.confirm(message)) return;
+    removeComponents(new Set(onBoard.map((item) => item.id)));
+    setDefs((previous) => previous.filter((other) => other.id !== defId));
+    setHovered(null);
+  };
+
+  // ---- Rendering
+
+  const renderPins = (item: BoardItem) =>
+    listPins(item).map((pin) => {
+      const id = `${item.id}-${pin.name}`;
+      return (
+        <Node
+          key={pin.name}
+          id={id}
+          type="button"
+          aria-label={`${pin.kind} ${pin.name.replace(/\D/g, "")}`}
+          className={linked.includes(id) ? "linked" : undefined}
+          style={{ left: pin.x - 10, top: pin.y - 10 }}
+          onMouseDown={pin.kind === "output" ? handleNodeStart : undefined}
+          onMouseUp={pin.kind === "input" ? handleNodeEnd : undefined}
+          onAuxClick={handleClearConnections}
+        />
+      );
+    });
 
   if (tooSmall) {
     return (
@@ -1478,110 +1086,78 @@ const Play: React.FC<Props> = (props) => {
 
   return (
     <Wrapper onMouseUp={clearPendingConnection}>
-      <Toolbox>
-        {tooltipShow !== "" ? (
-          <ComponentTooltip />
-        ) : (
-          <ToolBoxImgDiv>
-            <LogoIcon src={InvertedChip} />
-            <InfoPill
-              className={
-                running
-                  ? "badge rounded-pill text-bg-warning"
-                  : "badge rounded-pill text-bg-info"
-              }
-            >
-              {running ? "Running" : "Stopped"}
-            </InfoPill>
-          </ToolBoxImgDiv>
-        )}
-        <Buttons
-          className="btn-group"
-          role="group"
-          aria-label="Basic mixed styles example"
-        >
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={() => {
-              setRunning(false);
-              resetPlay();
-            }}
-            title="Reset all gates and connections."
-          >
-            Reset
-          </button>
-
-          <button
-            type="button"
-            className={running ? "btn btn-warning" : "btn btn-success"}
-            onClick={() => setRunning(!running)}
-            title={running ? "Pause logic" : "Run logic"}
-          >
-            {running ? "Pause" : "Run"}
-          </button>
-        </Buttons>
-        <Scrollable className="list-group">
-          {ImageList.map((item, index) => {
-            if (item.name !== "INPUT-ON" && item.name !== "LED-ON") {
-              return (
-                <ListItem
-                  key={item.name}
-                  className="list-group-item"
-                  title="Drag onto the board, or click to add"
-                  onMouseEnter={() => handleMouseEnter(item.name)}
-                  onMouseLeave={() => handleMouseLeave()}
-                  onClick={() => addFromToolbox(item.type, item.src)}
-                >
-                  <LeftItem>{item.name}</LeftItem>
-                  <RightItem>
-                    <GateIcon
-                      src={item.src}
-                      onDragStart={(event) =>
-                        dragStartHandler(event, item.src, "", item.type)
-                      }
-                    />
-                  </RightItem>
-                </ListItem>
-              );
-            }
-          })}
-        </Scrollable>
-      </Toolbox>
+      <Toolbox
+        running={running}
+        onToggleRun={() => setRunning(!running)}
+        onReset={clearBoard}
+        defs={defs}
+        defMap={defMap}
+        hovered={hovered}
+        onHover={setHovered}
+        onAdd={addFromToolbox}
+        onDragStart={dragStartHandler}
+        onDeleteDef={deleteDef}
+      />
       {isHelpHidden && (
         <PlayArea
           id="playArea"
           ref={playAreaRef}
           className={panning ? "panning" : undefined}
-          onDragOver={allowDrop}
+          style={{
+            backgroundSize: `${20 * view.zoom}px ${20 * view.zoom}px`,
+            backgroundPosition: `${view.x}px ${view.y}px`,
+          }}
+          onDragOver={(event) => event.preventDefault()}
           onDrop={dropHandler}
-          onPointerDown={handlePanStart}
-          onPointerMove={handlePanMove}
-          onPointerUp={handlePanEnd}
-          onPointerCancel={handlePanEnd}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
         >
+          {circuit.length === 0 && (
+            <EmptyHint>
+              <div className="h5">Your board is empty</div>
+              Drag parts here from the toolbox, or click one to add it. Open
+              an example from the menu to see a working circuit.
+            </EmptyHint>
+          )}
           <World
             style={{
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
             }}
           >
+            {selectedItems.map((item) => {
+              const box = componentBox(item);
+              return (
+                <SelectionOutline
+                  key={item.id}
+                  style={{
+                    left: box.left - 8,
+                    top: box.top - 8,
+                    width: box.right - box.left + 16,
+                    height: box.bottom - box.top + 16,
+                  }}
+                />
+              );
+            })}
             {circuit.map((item) => (
               <div key={item.id}>
-                <CircuitComponent
+                <BoardPart
                   item={item}
                   onToggleInput={switchInput}
-                  onDelete={handleDeleteComponent}
-                  onHover={handleMouseEnter}
-                  onLeave={handleMouseLeave}
+                  onToggleSelected={toggleSelected}
+                  onDelete={(id) => removeComponents(new Set([id]))}
+                  onHover={setHovered}
+                  onLeave={() => setHovered(null)}
                   onDragStart={dragStartHandler}
                 />
-                {setupNodes(item.type, item.id, [item.x, item.y])}
+                {renderPins(item)}
               </div>
             ))}
             <Wires>
               {/* Inactive wires first so live signals are drawn on top. */}
               {[...arrows]
-                .sort((a, b) => Number(!!a.active) - Number(!!b.active))
+                .sort((a, b) => Number(a.active) - Number(b.active))
                 .map((arrow) => {
                   const points = wireLayout.paths.get(arrow.key);
                   if (!points) return null;
@@ -1589,7 +1165,7 @@ const Play: React.FC<Props> = (props) => {
                     <path
                       key={arrow.key}
                       d={wirePath(points)}
-                      stroke={arrow.active ? "#25A07F" : "#444853"}
+                      stroke={arrow.active ? ON : OFF}
                       strokeWidth={4}
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -1608,12 +1184,53 @@ const Play: React.FC<Props> = (props) => {
                     cx={junction.x}
                     cy={junction.y}
                     r={5}
-                    fill={active ? "#25A07F" : "#444853"}
+                    fill={active ? ON : OFF}
                   />
                 );
               })}
             </Wires>
           </World>
+
+          {marquee && (
+            <Marquee
+              style={{
+                left: Math.min(marquee.x0, marquee.x1),
+                top: Math.min(marquee.y0, marquee.y1),
+                width: Math.abs(marquee.x1 - marquee.x0),
+                height: Math.abs(marquee.y1 - marquee.y0),
+              }}
+            />
+          )}
+
+          {selected.size > 0 && (
+            <SelectionBar className="selection-bar">
+              <span className="me-1">{selected.size} selected</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-success"
+                onClick={() => setDialogOpen(true)}
+                title="Turn the selected parts into a reusable component"
+              >
+                Make component
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-danger"
+                onClick={() => removeComponents(selected)}
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-light"
+                onClick={() => setSelected(new Set())}
+                aria-label="Clear selection"
+                title="Clear selection (Esc)"
+              >
+                ✕
+              </button>
+            </SelectionBar>
+          )}
 
           <ViewControls className="btn-group btn-group-sm" role="group">
             <button
@@ -1655,7 +1272,7 @@ const Play: React.FC<Props> = (props) => {
           <HelpButton
             type="button"
             className="btn btn-outline-secondary"
-            onClick={handleHideHelp}
+            onClick={() => setIsHelpHidden(false)}
           >
             Help
           </HelpButton>
@@ -1663,13 +1280,13 @@ const Play: React.FC<Props> = (props) => {
       )}
       {!isHelpHidden && (
         <HelpDiv>
-          <h1>Video Tutorials</h1>
+          <h1>How to use the sandbox</h1>
           <HelpGrid>
             <div>
-              <b>Adding, removing & repositioning components.</b> <br />
-              Drag items with left click (or click one in the toolbox to add
-              it), remove with middle click. Parts can be moved while the
-              circuit runs; adding and removing them needs it paused.
+              <b>Adding, moving & removing parts.</b> <br />
+              Drag parts from the toolbox, or click one to add it. Drag a part
+              to move it; middle-click it (or select it and press Delete) to
+              remove it.
               <br />
               <video controls muted>
                 <source src={addMoveVid} type="video/webm" />
@@ -1677,8 +1294,9 @@ const Play: React.FC<Props> = (props) => {
               </video>
             </div>
             <div>
-              <b>Linking components. (Circuit must be paused)</b>
-              <br /> Drag from an output node to an input node.
+              <b>Linking parts.</b>
+              <br /> Drag from an output node to an input node. Middle-click a
+              node to remove its wires.
               <br />
               <video controls muted>
                 <source src={linkVid} type="video/webm" />
@@ -1686,9 +1304,9 @@ const Play: React.FC<Props> = (props) => {
               </video>
             </div>
             <div>
-              <b>Toggling input components & running the circuit.</b>
-              <br /> Left click the component. Inputs can be toggled while the
-              circuit runs.
+              <b>Running the circuit & toggling inputs.</b>
+              <br /> Press Run, then click Input switches to turn them on and
+              off. You can keep editing while it runs.
               <br />
               <video controls muted>
                 <source src={inputVid} type="video/webm" />
@@ -1696,14 +1314,23 @@ const Play: React.FC<Props> = (props) => {
               </video>
             </div>
             <div>
-              <b>Resetting the circuit.</b>
+              <b>Clearing the board.</b>
               <br />
-              Clears the entire circuit and stops the circuit running.
+              Clear removes every part and wire and stops the circuit.
               <br />
               <video controls muted>
                 <source src={resetVid} type="video/webm" />
                 Your browser does not support the video tag.
               </video>
+            </div>
+            <div>
+              <b>Making your own components.</b>
+              <br />
+              Shift + drag around a circuit to select it (Shift + click adds
+              or removes single parts), then choose Make component. Its Input
+              switches become the component's inputs and its Output LEDs its
+              outputs. It then appears under My components in the toolbox,
+              ready to use like any other part.
             </div>
             <div>
               <b>Moving around the board.</b>
@@ -1716,11 +1343,20 @@ const Play: React.FC<Props> = (props) => {
             type="button"
             style={{ top: 8, bottom: "auto" }}
             className="btn btn-outline-light"
-            onClick={handleHideHelp}
+            onClick={() => setIsHelpHidden(true)}
           >
             Close
           </HelpButton>
         </HelpDiv>
+      )}
+      {dialogOpen && (
+        <MakeComponentDialog
+          inputs={portInputs}
+          outputs={portOutputs}
+          partCount={selectedItems.length}
+          onCancel={() => setDialogOpen(false)}
+          onCreate={createComponent}
+        />
       )}
     </Wrapper>
   );
