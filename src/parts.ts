@@ -49,6 +49,35 @@ const LED_BANK_ICON = svg(
       .join("")
 );
 
+// The clock has the switch's footprint: 92 x 50, output pin on the right.
+const clockIcon = (high: boolean) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 92 50" width="92" height="50">` +
+      `<rect x="3" y="5" width="74" height="40" rx="20" fill="${
+        high ? "#d1f2e6" : "#f8f9fa"
+      }" stroke="#000" stroke-width="5"/>` +
+      `<path d="M16 32h10V18h12v14h12V18h12" fill="none" stroke="${
+        high ? "#1a8a6a" : "#495057"
+      }" stroke-width="4" stroke-linejoin="round"/>` +
+      `<line x1="77" y1="25" x2="92" y2="25" stroke="#000" stroke-width="5"/>` +
+      `</svg>`
+  )}`;
+export const CLOCK_ICON = clockIcon(false);
+export const CLOCK_ON_ICON = clockIcon(true);
+
+const SEVEN_SEG_ICON = svg(
+  `<rect x="14" y="1" width="36" height="38" rx="4" fill="#212529"/>` +
+    `<g stroke="#e74c3c" stroke-width="3.2" stroke-linecap="round">` +
+    `<line x1="26" y1="8" x2="38" y2="8"/><line x1="40" y1="10" x2="40" y2="18"/>` +
+    `<line x1="40" y1="22" x2="40" y2="30"/><line x1="26" y1="32" x2="38" y2="32"/>` +
+    `<line x1="26" y1="20" x2="38" y2="20"/></g>` +
+    `<g stroke="#495057" stroke-width="3.2" stroke-linecap="round">` +
+    `<line x1="24" y1="10" x2="24" y2="18"/><line x1="24" y1="22" x2="24" y2="30"/></g>` +
+    `<line x1="2" y1="12" x2="14" y2="12" stroke="#212529" stroke-width="2.5"/>` +
+    `<line x1="2" y1="20" x2="14" y2="20" stroke="#212529" stroke-width="2.5"/>` +
+    `<line x1="2" y1="28" x2="14" y2="28" stroke="#212529" stroke-width="2.5"/>`
+);
+
 const TEXT_ICON = svg(
   `<rect x="6" y="8" width="52" height="24" rx="4" fill="#fff" stroke="#212529" stroke-width="2.5"/>` +
     `<text x="32" y="25.5" font-family="sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#212529">Abc</text>`
@@ -83,6 +112,22 @@ export const PARTS: Part[] = [
     icon: LED_BANK_ICON,
     description:
       "A row of LEDs, one input each. Use − and + to change how many there are. The top LED is bit 0, and the title shows the number they show.",
+    group: "io",
+  },
+  {
+    type: "CLOCK",
+    name: "Clock",
+    icon: CLOCK_ICON,
+    description:
+      "Turns its output on and off by itself while the circuit runs: on for two ticks, then off for two.",
+    group: "io",
+  },
+  {
+    type: "SEVEN_SEG",
+    name: "7-segment",
+    icon: SEVEN_SEG_ICON,
+    description:
+      "A 7-segment display. Each digit has seven inputs, a to g, one for each segment: a is the top, then clockwise round to f, and g is the middle. Use − and + to add digits side by side.",
     group: "io",
   },
   {

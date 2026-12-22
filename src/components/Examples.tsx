@@ -1,10 +1,31 @@
 import styled from "styled-components";
 
-// Circuit images
-import OssImg from "/src/assets/examples/oss.png";
-import SRLatImg from "/src/assets/examples/SRLatch.png";
-import DLatImg from "/src/assets/examples/dlatch.png";
-import AdderImg from "/src/assets/examples/adder.png";
+import type { CompositeDef } from "../simulation";
+import { loadLibrary, saveLibrary } from "../library";
+import {
+  ExampleCircuit,
+  counter,
+  eightBitAdder,
+  flipFlop,
+  multiplexer,
+  nandAnd,
+  nandNor,
+  nandNot,
+  nandOr,
+  nandXor,
+  sevenSegmentDecoder,
+} from "../exampleCircuits";
+
+// Pictures of the examples, by file name: src/assets/examples/<key>.png.
+const PICTURES = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>("/src/assets/examples/*.png", {
+      eager: true,
+      import: "default",
+      query: "?url",
+    })
+  ).map(([path, url]) => [path.replace(/^.*\/|\.png$/g, ""), url])
+);
 
 // Gate images
 import InvertedChip from "/src/assets/chip2.png";
@@ -69,15 +90,49 @@ const CardDiv = styled.div`
   }
 `;
 
+const Section = styled.section`
+  max-width: 1400px;
+  margin: 0 auto 40px;
+
+  > h2 {
+    margin: 0 0 4px;
+    color: white;
+    font-size: 1.5rem;
+    font-weight: 700;
+  }
+
+  > p {
+    max-width: 60em;
+    margin: 0 0 16px;
+    color: rgba(255, 255, 255, 0.85);
+  }
+`;
+
+interface Example {
+  key: string;
+  title: string;
+  description: string;
+  link?: string;
+  example: ExampleCircuit;
+}
+
 export interface CircuitItem {
   id: string;
   type: string;
-  src: string;
+  src?: string;
   x: number;
   y: number;
-  addedToPlayArea: boolean;
+  addedToPlayArea?: boolean;
   outputHigh: boolean;
   label?: string;
+  count?: number;
+  bits?: boolean[];
+  composite?: {
+    defId: string;
+    name: string;
+    inputs: string[];
+    outputs: string[];
+  };
 }
 
 export interface ArrowItem {
@@ -634,176 +689,226 @@ const Examples = ({ importContent }: Props) => {
     },
   ];
 
-  // Import selected example
-  const OpenCirc = (name: string) => {
-    switch (name) {
-      case "Osscillator":
-        importContent(OssCirc, OssArr);
-        break;
-      case "SRLatch":
-        importContent(SRcirc, SRarr);
-        break;
-      case "DLatch":
-        importContent(DlatCirc, DLatArr);
-        break;
-      case "1BAdder":
-        importContent(AdderCirc, AdderArr);
-        break;
-      default:
-        break;
+  // The full adder above, made into a component for the 8-bit adder.
+  const byLabel = (label: string) =>
+    AdderCirc.find((item) => item.label === label)!.id;
+  const fullAdderDef: CompositeDef = {
+    id: "example-full-adder",
+    name: "Full adder",
+    inputs: [
+      { label: "A", componentId: byLabel("A") },
+      { label: "B", componentId: byLabel("B") },
+      { label: "Carry in", componentId: byLabel("Carry IN") },
+    ],
+    outputs: [
+      { label: "Sum", componentId: byLabel("Sum") },
+      { label: "Carry out", componentId: byLabel("Carry OUT") },
+    ],
+    components: AdderCirc.map(({ id, type, x, y, outputHigh, label }) => ({
+      id,
+      type,
+      x,
+      y,
+      outputHigh,
+      label,
+    })),
+    wires: AdderArr.map(({ start, end }) => ({ start, end })),
+  };
+
+  const sections: { title: string; intro: string; examples: Example[] }[] = [
+    {
+      title: "Logic",
+      intro: "Small circuits that make a decision or a signal.",
+      examples: [
+        {
+          key: "oss",
+          title: "Ring Oscillator",
+          description:
+            "Using an odd number of NOT gates connected in a looped series produces an oscillating square wave output.",
+          link: "https://en.wikipedia.org/wiki/Ring_oscillator",
+          example: { circuit: OssCirc, arrows: OssArr },
+        },
+        {
+          key: "mux",
+          title: "2-to-1 Multiplexer",
+          description:
+            "Select picks which input reaches the output: A when Select is off, B when it's on. Multiplexers route data inside every processor.",
+          link: "https://en.wikipedia.org/wiki/Multiplexer",
+          example: multiplexer,
+        },
+      ],
+    },
+    {
+      title: "Memory",
+      intro: "Circuits that remember. Their outputs feed back into their inputs, so they hold a value after the inputs change.",
+      examples: [
+        {
+          key: "SRLatch",
+          title: "S-R Latch",
+          description:
+            "A primitive memory element that operates with signal levels (rather than signal transitions) and stores 1 bit of data.",
+          link: "https://www.geeksforgeeks.org/latches-in-digital-logic/",
+          example: { circuit: SRcirc, arrows: SRarr },
+        },
+        {
+          key: "dlatch",
+          title: "D Latch",
+          description:
+            "A D latch is a primitive memory cell that stores data when the clock is high. In this example the clock signal is generated using a ring oscillator.",
+          link: "https://www.geeksforgeeks.org/latches-in-digital-logic/",
+          example: { circuit: DlatCirc, arrows: DLatArr },
+        },
+        {
+          key: "flip-flop",
+          title: "D Flip-Flop",
+          description:
+            "Two latches in a row, so Q only takes the value of D at the moment Clock turns on. Flip D, then flip Clock off and on to store it.",
+          link: "https://en.wikipedia.org/wiki/Flip-flop_(electronics)#D_flip-flop",
+          example: flipFlop,
+        },
+        {
+          key: "counter",
+          title: "4-Bit Counter",
+          description:
+            "Four D flip-flops, each made into a component, count the ticks of a clock. Press Run and watch the count go from 0 to 15 and start again.",
+          link: "https://en.wikipedia.org/wiki/Counter_(digital)#Asynchronous_(ripple)_counter",
+          example: counter,
+        },
+      ],
+    },
+    {
+      title: "Arithmetic",
+      intro: "Adding binary numbers, one bit at a time.",
+      examples: [
+        {
+          key: "adder",
+          title: "1-Bit Full Adder",
+          description:
+            "A full adder adds two 1-bit inputs, plus a carry bit. It outputs the sum of the input bits plus a carry bit. The carry OUT bit can be chained to another full adder to make higher bit adders.",
+          link: "https://www.geeksforgeeks.org/full-adder-in-digital-logic/",
+          example: { circuit: AdderCirc, arrows: AdderArr },
+        },
+        {
+          key: "adder8",
+          title: "8-Bit Adder",
+          description:
+            "Eight full adders, made into components and chained by their carries, add two numbers from 0 to 255. Set A and B with the switch banks and read the answer on Sum.",
+          link: "https://en.wikipedia.org/wiki/Adder_(electronics)#Ripple-carry_adder",
+          example: eightBitAdder(fullAdderDef),
+        },
+      ],
+    },
+    {
+      title: "Displays",
+      intro: "Turning numbers into something people can read.",
+      examples: [
+        {
+          key: "decoder",
+          title: "7-Segment Decoder",
+          description:
+            "Set a number from 0 to 9 on the four switches and the gates work out which segments of the display to light.",
+          link: "https://en.wikipedia.org/wiki/Seven-segment_display",
+          example: sevenSegmentDecoder,
+        },
+      ],
+    },
+    {
+      title: "Built from NAND",
+      intro: "A NAND gate is universal: every other gate, and so every circuit, can be built from NAND gates alone. These show how.",
+      examples: [
+        {
+          key: "nand-not",
+          title: "NOT from NAND",
+          description: "Join a NAND gate's inputs together and it outputs the opposite of its input.",
+          example: nandNot,
+        },
+        {
+          key: "nand-and",
+          title: "AND from NAND",
+          description: "A NAND followed by a NAND used as a NOT undoes the \"not\", leaving AND.",
+          example: nandAnd,
+        },
+        {
+          key: "nand-or",
+          title: "OR from NAND",
+          description: "Invert both inputs, then NAND them: not (not A and not B) is A or B.",
+          example: nandOr,
+        },
+        {
+          key: "nand-nor",
+          title: "NOR from NAND",
+          description: "The OR from NAND circuit with one more NAND as a NOT on the end.",
+          example: nandNor,
+        },
+        {
+          key: "nand-xor",
+          title: "XOR from NAND",
+          description: "Four NAND gates make XOR: on when exactly one input is on. This is the classic way to build it in hardware.",
+          example: nandXor,
+        },
+      ],
+    },
+  ];
+
+  // Opens an example in the sandbox, first adding any components it uses
+  // to My components.
+  const open = ({ circuit, arrows, defs }: ExampleCircuit) => {
+    if (defs) {
+      const library = loadLibrary();
+      const missing = defs.filter((def) => !library.some((own) => own.id === def.id));
+      if (missing.length > 0) saveLibrary([...library, ...missing]);
     }
+    importContent(circuit as CircuitItem[], arrows);
   };
 
   return (
     <Wrapper>
-      <Grid>
-        <CardDiv className="card">
-          <img
-            src={OssImg}
-            className="card-img-top"
-            alt="A ring oscillator: three NOT gates in a loop driving an LED"
-          />
-          <div className="card-body">
-            <h5 className="card-title">Ring Oscillator</h5>
-            <p className="card-text">
-              Using an odd number of NOT gates connected in a looped series
-              produces an oscillating square wave output.
-            </p>
-            <div
-              className="btn-group"
-              role="group"
-              aria-label="Example actions"
-            >
-              <a
-                className="btn btn-outline-primary"
-                href="https://en.wikipedia.org/wiki/Ring_oscillator"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Learn more
-              </a>
-
-              <button
-                type="button"
-                className="btn btn-outline-success"
-                onClick={() => OpenCirc("Osscillator")}
-              >
-                Open in sandbox
-              </button>
-            </div>
-          </div>
-        </CardDiv>
-        <CardDiv className="card">
-          <img
-            src={SRLatImg}
-            className="card-img-top"
-            alt="An S-R latch built from two cross-coupled NOR gates"
-          />
-          <div className="card-body">
-            <h5 className="card-title">S-R Latch</h5>
-            <p className="card-text">
-              A primitive memory element that operates with signal levels
-              (rather than signal transitions) and stores 1 bit of data.
-            </p>
-            <div
-              className="btn-group"
-              role="group"
-              aria-label="Example actions"
-            >
-              <a
-                className="btn btn-outline-primary"
-                href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Learn more
-              </a>
-
-              <button
-                type="button"
-                className="btn btn-outline-success"
-                onClick={() => OpenCirc("SRLatch")}
-              >
-                Open in sandbox
-              </button>
-            </div>
-          </div>
-        </CardDiv>
-        <CardDiv className="card">
-          <img
-            src={DLatImg}
-            className="card-img-top"
-            alt="A D latch clocked by a ring oscillator"
-          />
-          <div className="card-body">
-            <h5 className="card-title">D Latch</h5>
-            <p className="card-text">
-              A D latch is a primitive memory cell that stores data when the
-              clock is high. In this example the clock signal is generated using
-              a ring oscillator.
-            </p>
-            <div
-              className="btn-group"
-              role="group"
-              aria-label="Example actions"
-            >
-              <a
-                className="btn btn-outline-primary"
-                href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Learn more
-              </a>
-
-              <button
-                type="button"
-                className="btn btn-outline-success"
-                onClick={() => OpenCirc("DLatch")}
-              >
-                Open in sandbox
-              </button>
-            </div>
-          </div>
-        </CardDiv>
-        <CardDiv className="card">
-          <img
-            src={AdderImg}
-            className="card-img-top"
-            alt="A 1-bit full adder built from XOR, AND and OR gates"
-          />
-          <div className="card-body">
-            <h5 className="card-title">1-Bit Full Adder</h5>
-            <p className="card-text">
-              A full adder adds two 1-bit inputs, plus a carry bit. It outputs
-              the sum of the input bits plus a carry bit. The carry OUT bit can
-              be chained to another full adder to make higher bit adders.
-            </p>
-            <div
-              className="btn-group"
-              role="group"
-              aria-label="Example actions"
-            >
-              <a
-                className="btn btn-outline-primary"
-                href="https://www.geeksforgeeks.org/full-adder-in-digital-logic/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Learn more
-              </a>
-
-              <button
-                type="button"
-                className="btn btn-outline-success"
-                onClick={() => OpenCirc("1BAdder")}
-              >
-                Open in sandbox
-              </button>
-            </div>
-          </div>
-        </CardDiv>
-      </Grid>
+      {sections.map((section) => (
+        <Section key={section.title}>
+          <h2>{section.title}</h2>
+          <p>{section.intro}</p>
+          <Grid>
+            {section.examples.map((item) => (
+              <CardDiv className="card" key={item.key}>
+                {PICTURES[item.key] && (
+                  <img
+                    src={PICTURES[item.key]}
+                    className="card-img-top"
+                    alt={`The ${item.title} circuit`}
+                  />
+                )}
+                <div className="card-body">
+                  <h5 className="card-title">{item.title}</h5>
+                  <p className="card-text">{item.description}</p>
+                  <div
+                    className="btn-group"
+                    role="group"
+                    aria-label="Example actions"
+                  >
+                    {item.link && (
+                      <a
+                        className="btn btn-outline-primary"
+                        href={item.link}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Learn more
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-outline-success"
+                      onClick={() => open(item.example)}
+                    >
+                      Open in sandbox
+                    </button>
+                  </div>
+                </div>
+              </CardDiv>
+            ))}
+          </Grid>
+        </Section>
+      ))}
     </Wrapper>
   );
 };

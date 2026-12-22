@@ -14,6 +14,7 @@ import {
   COMPOSITE_HEADER,
   COMPOSITE_ROW,
   bankTitle,
+  segmentPinName,
   Point,
   componentBox,
   compositeSize,
@@ -26,14 +27,19 @@ import {
   CompositeDef,
   CompositeInstance,
   LED_BANK,
+  SEGMENTS,
+  SEVEN_SEG,
   SWITCH_BANK,
   bankBitId,
+  bankPins,
   buildNetlist,
   parsePin,
   pinValue,
   step,
 } from "../simulation";
 import {
+  CLOCK_ICON,
+  CLOCK_ON_ICON,
   LED_ON_ICON,
   PART_BY_TYPE,
   SWITCH_OFF_ICON,
@@ -263,6 +269,33 @@ const CompositeBox = styled.div`
       background: #e74c3c;
       box-shadow: 0 0 8px 2px rgba(231, 76, 60, 0.6);
     }
+  }
+
+  .display-body {
+    display: flex;
+    flex: 1;
+  }
+
+  .segment-names {
+    width: 40px;
+    padding-left: 12px;
+    color: #6c757d;
+
+    div {
+      height: ${COMPOSITE_ROW}px;
+      line-height: ${COMPOSITE_ROW}px;
+    }
+  }
+
+  .digits {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 6px 8px 6px 0;
+    border-radius: 6px;
+    background: #1b1d22;
   }
 
   .bank-footer {
@@ -505,6 +538,7 @@ function labelAnchor(item: BoardItem): {
   const box = componentBox(item);
   switch (item.type) {
     case "INPUT":
+    case "CLOCK":
       return { x: item.x - 62, y: item.y - 14, align: "right" };
     case "LED":
       return { x: item.x + 60, y: item.y - 14, align: "left" };
@@ -523,6 +557,76 @@ const alignTransform = (align: "left" | "right" | "center") =>
     : undefined;
 
 const isBank = (type: string) => type === SWITCH_BANK || type === LED_BANK;
+// Parts whose size is set with − and +.
+const hasCount = (type: string) => isBank(type) || type === SEVEN_SEG;
+
+// Segment ends in a 52 x 96 digit, in the order a to g.
+const SEGMENT_LINES = [
+  [10, 6, 42, 6],
+  [46, 10, 46, 44],
+  [46, 52, 46, 86],
+  [10, 90, 42, 90],
+  [6, 52, 6, 86],
+  [6, 10, 6, 44],
+  [10, 48, 42, 48],
+];
+
+const SegmentDigit = ({ segments }: { segments: boolean[] }) => (
+  <svg viewBox="-4 -4 60 104" width={52} height={96} aria-hidden="true">
+    {SEGMENT_LINES.map(([x1, y1, x2, y2], k) => (
+      <line
+        key={k}
+        x1={x1}
+        y1={y1}
+        x2={x2}
+        y2={y2}
+        stroke={segments[k] ? "#ff4d3d" : "#3a3d46"}
+        strokeWidth={7}
+        strokeLinecap="round"
+        style={
+          segments[k]
+            ? { filter: "drop-shadow(0 0 3px rgba(255, 77, 61, 0.8))" }
+            : undefined
+        }
+      />
+    ))}
+  </svg>
+);
+
+// − and + at the bottom of a bank or display.
+const CountFooter = ({
+  count,
+  onChange,
+}: {
+  count: number;
+  onChange: (change: number) => void;
+}) => (
+  <div className="bank-footer">
+    <button
+      type="button"
+      aria-label="Fewer"
+      disabled={count <= 1}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(-1);
+      }}
+    >
+      −
+    </button>
+    <span>{count}</span>
+    <button
+      type="button"
+      aria-label="More"
+      disabled={count >= BANK_MAX}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(1);
+      }}
+    >
+      +
+    </button>
+  </div>
+);
 
 // The number a bank's switches or LEDs make, with the top one as bit 0.
 const bankValue = (bits: boolean[] | undefined) =>
@@ -617,6 +721,41 @@ const BoardPart = ({
     );
   }
 
+  if (item.type === SEVEN_SEG) {
+    const count = item.count ?? 1;
+    const bits = item.bits ?? [];
+    return (
+      <CompositeBox
+        {...common}
+        style={boxStyle}
+        onMouseEnter={() => onHover({ type: item.type })}
+      >
+        <div className="box-name" title="Double-click to rename">
+          {editing ? "\u00a0" : bankTitle(item)}
+        </div>
+        <div className="display-body">
+          <div className="segment-names">
+            {Array.from({ length: count * SEGMENTS }, (_, k) => (
+              <div key={k}>{segmentPinName(count, k)}</div>
+            ))}
+          </div>
+          <div className="digits">
+            {Array.from({ length: count }, (_, d) => (
+              <SegmentDigit
+                key={d}
+                segments={bits.slice(d * SEGMENTS, d * SEGMENTS + SEGMENTS)}
+              />
+            ))}
+          </div>
+        </div>
+        <CountFooter
+          count={count}
+          onChange={(change) => onResize(item.id, change)}
+        />
+      </CompositeBox>
+    );
+  }
+
   if (isBank(item.type)) {
     const count = item.count ?? 0;
     const bits = item.bits ?? [];
@@ -654,31 +793,10 @@ const BoardPart = ({
             )}
           </div>
         ))}
-        <div className="bank-footer">
-          <button
-            type="button"
-            aria-label="Fewer"
-            disabled={count <= 1}
-            onClick={(event) => {
-              event.stopPropagation();
-              onResize(item.id, -1);
-            }}
-          >
-            −
-          </button>
-          <span>{count}</span>
-          <button
-            type="button"
-            aria-label="More"
-            disabled={count >= BANK_MAX}
-            onClick={(event) => {
-              event.stopPropagation();
-              onResize(item.id, 1);
-            }}
-          >
-            +
-          </button>
-        </div>
+        <CountFooter
+          count={count}
+          onChange={(change) => onResize(item.id, change)}
+        />
       </CompositeBox>
     );
   }
@@ -712,6 +830,7 @@ const BoardPart = ({
   if (item.type === "LED" && item.outputHigh) icon = LED_ON_ICON;
   if (item.type === "INPUT")
     icon = item.outputHigh ? SWITCH_ON_ICON : SWITCH_OFF_ICON;
+  if (item.type === "CLOCK") icon = item.outputHigh ? CLOCK_ON_ICON : CLOCK_ICON;
 
   return (
     <>
@@ -746,7 +865,7 @@ const LabelEditor = ({
   onDone: (text: string | null) => void;
 }) => {
   const [text, setText] = useState(item.label ?? "");
-  const anchor = isBank(item.type)
+  const anchor = hasCount(item.type)
     ? (() => {
         const box = componentBox(item);
         return { x: (box.left + box.right) / 2, y: box.top - 2, align: "center" as const };
@@ -856,6 +975,7 @@ const Play: React.FC<Props> = (props) => {
   // Signal on every output pin, kept between ticks so feedback loops (latches,
   // oscillators) remember their state.
   const signalsRef = useRef(new Map<string, boolean>());
+  const clockTick = useRef(0);
 
   // Wire routes depend only on where parts are and what connects to what,
   // not on signal state, so they're recomputed only when that changes.
@@ -974,14 +1094,20 @@ const Play: React.FC<Props> = (props) => {
         item.bits?.forEach((bit, k) => switches.set(bankBitId(item.id, k), bit));
       }
     }
-    step(net, signals, (id) => switches.get(id) ?? false);
+    // Clocks are on for two ticks, then off for two.
+    clockTick.current += 1;
+    const clock = Math.floor(clockTick.current / 2) % 2 === 1;
+    step(net, signals, (id) => switches.get(id) ?? false, clock);
 
     // Write back only LED states and wire signals, so anything changed since
     // this tick read the state (a part moved, an input toggled) is kept.
     setCircuit((previous) =>
       previous.map((item) => {
-        if (item.type === LED_BANK) {
-          const bits = Array.from({ length: item.count ?? 0 }, (_, k) =>
+        if (item.type === "CLOCK") {
+          return item.outputHigh === clock ? item : { ...item, outputHigh: clock };
+        }
+        if (item.type === LED_BANK || item.type === SEVEN_SEG) {
+          const bits = Array.from({ length: bankPins(item) }, (_, k) =>
             pinValue(net, signals, net.resolve(`${item.id}-input${k}`))
           );
           return bits.join() === (item.bits ?? []).join()
@@ -1054,11 +1180,19 @@ const Play: React.FC<Props> = (props) => {
           },
         },
       ]);
-    } else if (isBank(type)) {
-      const count = 4;
+    } else if (hasCount(type)) {
+      const count = type === SEVEN_SEG ? 1 : 4;
       setCircuit((previous) => [
         ...previous,
-        { id, type, x, y, outputHigh: false, count, bits: Array(count).fill(false) },
+        {
+          id,
+          type,
+          x,
+          y,
+          outputHigh: false,
+          count,
+          bits: Array(bankPins({ type, count })).fill(false),
+        },
       ]);
     } else if (type === "TEXT") {
       setCircuit((previous) => [
@@ -1158,11 +1292,13 @@ const Play: React.FC<Props> = (props) => {
     setCircuit((previous) =>
       previous.map((item) => {
         if (item.id !== id) return item;
-        const n = Math.min(BANK_MAX, Math.max(1, (item.count ?? 0) + change));
+        const limit = item.type === SEVEN_SEG ? 8 : BANK_MAX;
+        const n = Math.min(limit, Math.max(1, (item.count ?? 0) + change));
+        const pins = bankPins({ type: item.type, count: n });
         return {
           ...item,
           count: n,
-          bits: Array.from({ length: n }, (_, k) => item.bits?.[k] ?? false),
+          bits: Array.from({ length: pins }, (_, k) => item.bits?.[k] ?? false),
         };
       })
     );
@@ -1175,7 +1311,7 @@ const Play: React.FC<Props> = (props) => {
       const parsed = parsePin(pin);
       const item = parsed && byId.get(parsed.componentId);
       return Boolean(
-        item && (!isBank(item.type) || parsed.index < (item.count ?? 0))
+        item && (!hasCount(item.type) || parsed.index < bankPins(item))
       );
     };
     if (arrows.some((arrow) => !exists(arrow.start) || !exists(arrow.end))) {
@@ -1814,6 +1950,14 @@ const Play: React.FC<Props> = (props) => {
               A switch bank or LED bank is a row of switches or LEDs. Use − and
               + at the bottom to change how many there are. The title shows the
               binary number they make, with the top one as bit 0.
+            </div>
+            <div>
+              <b>Clocks and displays.</b>
+              <br />
+              A Clock turns itself on and off while the circuit runs, for
+              counters and other circuits that step in time. A 7-segment
+              display lights a segment for each input that's on, a to g for
+              each digit; use − and + to put more digits side by side.
             </div>
             <div>
               <b>Labels.</b>

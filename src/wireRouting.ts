@@ -81,6 +81,7 @@ export const nodeOffset: {
   },
   { type: "NOT", inputs: { y1: -13, x1: -60 }, outputs: { y1: -13, x1: 42 } },
   { type: "INPUT", outputs: { y1: -10, x1: 40 } },
+  { type: "CLOCK", outputs: { y1: -10, x1: 40 } },
 ];
 
 // Size of a node button; pins are its centre.
@@ -91,6 +92,7 @@ const NODE_SIZE = 20;
 const COMPONENT_WIDTH: Record<string, number> = {
   LED: 92,
   INPUT: 92,
+  CLOCK: 92,
   AND: 112,
   NAND: 114,
   OR: 106,
@@ -131,7 +133,19 @@ export const BANK_FOOTER = 24;
 export const BANK_MAX = 16;
 
 export function bankTitle(item: { type: string; label?: string }) {
-  return item.label || (item.type === "SWITCH_BANK" ? "Switches" : "LEDs");
+  if (item.label) return item.label;
+  if (item.type === "SEVEN_SEG") return "Display";
+  return item.type === "SWITCH_BANK" ? "Switches" : "LEDs";
+}
+
+// Each digit of a 7-segment display is drawn this wide, beside the column
+// of pin names.
+export const DIGIT_WIDTH = 64;
+export const SEGMENT_NAMES = ["a", "b", "c", "d", "e", "f", "g"];
+
+export function segmentPinName(count: number, k: number) {
+  const name = SEGMENT_NAMES[k % 7];
+  return count > 1 ? `${Math.floor(k / 7) + 1}${name}` : name;
 }
 
 // Text labels are sized to their text.
@@ -142,9 +156,27 @@ export function textWidth(text: string) {
 // The box layout of a part drawn as a box, or undefined for one drawn from
 // an icon.
 export function boxShape(item: PlacedComponent):
-  | { name: string; inputs: string[]; outputs: string[]; footer: number }
+  | {
+      name: string;
+      inputs: string[];
+      outputs: string[];
+      footer: number;
+      minWidth?: number;
+    }
   | undefined {
   if (item.composite) return { ...item.composite, footer: 0 };
+  if (item.type === "SEVEN_SEG") {
+    const count = item.count ?? 1;
+    return {
+      name: bankTitle(item),
+      inputs: Array.from({ length: count * 7 }, (_, k) =>
+        segmentPinName(count, k)
+      ),
+      outputs: [],
+      footer: BANK_FOOTER,
+      minWidth: 48 + count * DIGIT_WIDTH,
+    };
+  }
   if (item.type === "SWITCH_BANK" || item.type === "LED_BANK") {
     const count = item.count ?? 0;
     // Room for the title and the largest value it can show.
@@ -162,6 +194,7 @@ export function compositeSize(composite: {
   inputs: string[];
   outputs: string[];
   footer?: number;
+  minWidth?: number;
 }) {
   const rows = Math.max(composite.inputs.length, composite.outputs.length, 1);
   const longest = (labels: string[]) =>
@@ -169,6 +202,7 @@ export function compositeSize(composite: {
   const width = Math.round(
     Math.max(
       110,
+      composite.minWidth ?? 0,
       44 + 7.5 * (longest(composite.inputs) + longest(composite.outputs)),
       28 + 8.5 * composite.name.length
     )

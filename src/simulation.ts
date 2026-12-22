@@ -34,6 +34,15 @@ export const SWITCH_BANK = "SWITCH_BANK";
 export const LED_BANK = "LED_BANK";
 export const bankBitId = (bankId: string, k: number) => `${bankId}#${k}`;
 
+// A 7-segment display: one or more digits, each with segments a to g, which
+// simulate like a bank of LEDs.
+export const SEVEN_SEG = "SEVEN_SEG";
+export const SEGMENTS = 7;
+
+// How many pins a bank or display has.
+export const bankPins = (item: { type: string; count?: number }) =>
+  (item.count ?? 0) * (item.type === SEVEN_SEG ? SEGMENTS : 1);
+
 export interface WireData {
   start: string;
   end: string;
@@ -142,9 +151,13 @@ export function buildNetlist(
           },
           depth + 1
         );
-      } else if (item.type === SWITCH_BANK || item.type === LED_BANK) {
+      } else if (
+        item.type === SWITCH_BANK ||
+        item.type === LED_BANK ||
+        item.type === SEVEN_SEG
+      ) {
         const isSwitches = item.type === SWITCH_BANK;
-        for (let k = 0; k < (item.count ?? 0); k++) {
+        for (let k = 0; k < bankPins(item); k++) {
           const bit = bankBitId(item.id, k);
           const isPort = isSwitches
             ? ports?.inputs.has(bit)
@@ -245,11 +258,13 @@ export function pinValue(
 }
 
 // Runs one tick, updating `signals` (output pin -> value) in place.
-// `switchValue` gives the state of each top-level input switch.
+// `switchValue` gives the state of each top-level input switch, and `clock`
+// the level every CLOCK part outputs this tick.
 export function step(
   netlist: Netlist,
   signals: Map<string, boolean>,
-  switchValue: (componentId: string) => boolean
+  switchValue: (componentId: string) => boolean,
+  clock = false
 ) {
   for (const i of netlist.order) {
     const component = netlist.components[i];
@@ -262,6 +277,9 @@ export function step(
         break;
       case "BUF":
         signals.set(output, in0());
+        break;
+      case "CLOCK":
+        signals.set(output, clock);
         break;
       case "LED":
         break;
