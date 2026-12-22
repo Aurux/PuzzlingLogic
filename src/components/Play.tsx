@@ -449,7 +449,12 @@ const Play: React.FC<Props> = (props) => {
   const handleNodeEnd = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!running) {
       const target = event.target as HTMLElement;
-      if (start !== target.id) {
+      // Only connect when a drag actually started on an output node, and
+      // don't add the same connection twice.
+      const isDuplicate = arrows.some(
+        (arrow) => arrow.start === start && arrow.end === target.id
+      );
+      if (start !== "" && start !== target.id && !isDuplicate) {
         const startBtn = document.getElementById(start);
         const endBtn = document.getElementById(target.id);
         if (startBtn) {
@@ -477,7 +482,15 @@ const Play: React.FC<Props> = (props) => {
         }, 1000);
       }
 
-      setStart((previous) => "");
+      setStart("");
+    }
+  };
+
+  // A mouse-up that didn't land on an input node abandons the pending
+  // connection, so a later click on an input doesn't wire it to a stale output.
+  const clearPendingConnection = () => {
+    if (start !== "") {
+      setStart("");
     }
   };
 
@@ -568,7 +581,12 @@ const Play: React.FC<Props> = (props) => {
       graph[item.id] = [];
     });
     arrows.forEach((arrow) => {
-      graph[arrow.start.slice(0, 36)].push(arrow.end.slice(0, 36));
+      const from = arrow.start.slice(0, 36);
+      const to = arrow.end.slice(0, 36);
+      // Ignore connections whose components no longer exist.
+      if (graph[from] && graph[to]) {
+        graph[from].push(to);
+      }
     });
 
     // Perform DFS on the DAG
@@ -1241,7 +1259,7 @@ const Play: React.FC<Props> = (props) => {
   };
 
   return (
-    <Wrapper>
+    <Wrapper onMouseUp={clearPendingConnection}>
       <Toolbox>
         {tooltipShow !== "" ? (
           <ComponentTooltip />
