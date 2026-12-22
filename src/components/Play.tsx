@@ -25,8 +25,42 @@ import addMoveVid from "/src/assets/helpVideos/addRemoveMoveComp.webm";
 import inputVid from "/src/assets/helpVideos/toggleInputs.webm";
 
 // Style
-// Below this width the toolbox moves to a strip above the canvas.
-const NARROW = "700px";
+// Screens smaller than this get a message instead of the sandbox, which
+// needs room for the toolbox and the board.
+const MIN_WIDTH = 768;
+const MIN_HEIGHT = 500;
+const SMALL_SCREEN_QUERY = `(max-width: ${MIN_WIDTH - 1}px), (max-height: ${
+  MIN_HEIGHT - 1
+}px)`;
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(
+    () => window.matchMedia(query).matches
+  );
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    list.addEventListener("change", update);
+    update();
+    return () => list.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+const SmallScreenMessage = styled.div`
+  margin: auto;
+  max-width: 420px;
+  padding: 24px;
+  border-radius: 10px;
+  background: #444853;
+  color: white;
+  text-align: center;
+
+  img {
+    width: 120px;
+    margin-bottom: 16px;
+  }
+`;
 
 const Wrapper = styled.section`
   /* Clears the fixed navbar. */
@@ -34,10 +68,6 @@ const Wrapper = styled.section`
   background: #25a07f;
   height: 100vh;
   display: flex;
-
-  @media (max-width: ${NARROW}) {
-    flex-direction: column;
-  }
 `;
 
 const PlayArea = styled.div`
@@ -55,10 +85,6 @@ const PlayArea = styled.div`
 
   &.panning {
     cursor: grabbing;
-  }
-
-  @media (max-width: ${NARROW}) {
-    border-radius: 0 0 10px 10px;
   }
 `;
 
@@ -86,11 +112,6 @@ const Toolbox = styled.div`
   border: solid #444853;
   border-radius: 10px 0 0 10px;
   background: #444853;
-
-  @media (max-width: ${NARROW}) {
-    width: auto;
-    border-radius: 10px 10px 0 0;
-  }
 `;
 
 const Buttons = styled.div`
@@ -131,14 +152,6 @@ const ListItem = styled.li`
   position: relative;
   cursor: grab;
   user-select: none;
-
-  @media (max-width: ${NARROW}) {
-    flex: 0 0 auto;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px 8px;
-    font-size: 0.8rem;
-  }
 `;
 
 const LeftItem = styled.div`
@@ -148,11 +161,6 @@ const LeftItem = styled.div`
 const RightItem = styled.div`
   flex: 0 0 64px;
   width: 64px;
-
-  @media (max-width: ${NARROW}) {
-    flex-basis: auto;
-    width: 56px;
-  }
 `;
 
 const Scrollable = styled.ul`
@@ -163,13 +171,6 @@ const Scrollable = styled.ul`
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
-  }
-
-  @media (max-width: ${NARROW}) {
-    flex: 0 0 auto;
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
   }
 `;
 
@@ -205,10 +206,6 @@ const HelpDiv = styled.div`
   padding: 16px 16px 56px 16px;
   color: white;
   text-align: center;
-
-  @media (max-width: ${NARROW}) {
-    border-radius: 0 0 10px 10px;
-  }
 `;
 
 const HelpGrid = styled.div`
@@ -232,10 +229,6 @@ const ToolBoxImgDiv = styled.div`
   align-items: center;
   justify-content: center;
 
-  @media (max-width: ${NARROW}) {
-    display: none;
-  }
-
   user-drag: none;
   -webkit-user-drag: none;
   user-select: none;
@@ -250,10 +243,6 @@ const TooltipDiv = styled.div`
   min-height: 0;
   overflow: hidden;
   padding: 8px;
-
-  @media (max-width: ${NARROW}) {
-    display: none;
-  }
 
   color: white;
   display: flex;
@@ -516,6 +505,17 @@ const Play: React.FC<Props> = (props) => {
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [panning, setPanning] = useState(false);
   const playAreaRef = useRef<HTMLDivElement>(null);
+  const tooSmall = useMediaQuery(SMALL_SCREEN_QUERY);
+  // An example waiting to be fitted to the screen once the board is shown.
+  const pendingFit = useRef<any[] | null>(null);
+
+  // The simulation runs on a timer, so it reads the current circuit through
+  // these refs rather than whatever it was when Run was pressed. That's what
+  // lets parts be moved and inputs toggled while it runs.
+  const circuitRef = useRef(circuit);
+  const arrowsRef = useRef(arrows);
+  circuitRef.current = circuit;
+  arrowsRef.current = arrows;
   const panStart = useRef<{
     pointerX: number;
     pointerY: number;
@@ -540,13 +540,20 @@ const Play: React.FC<Props> = (props) => {
     if (props.circuit !== undefined && props.arrows !== undefined) {
       setCircuit(props.circuit);
       setArrows(props.arrows);
-      const area = playAreaRef.current;
-      if (area) {
-        setView(fitView(props.circuit, area.clientWidth, area.clientHeight));
-      }
+      pendingFit.current = props.circuit;
       props.onMount();
     }
   }, []);
+
+  // Fit a newly loaded example once the board is on screen (it isn't while
+  // the window is too small or the help is open).
+  useEffect(() => {
+    const area = playAreaRef.current;
+    if (pendingFit.current && area) {
+      setView(fitView(pendingFit.current, area.clientWidth, area.clientHeight));
+      pendingFit.current = null;
+    }
+  }, [tooSmall, isHelpHidden]);
 
   // Converts a point on screen to world coordinates.
   const toWorld = (clientX: number, clientY: number) => {
@@ -597,7 +604,7 @@ const Play: React.FC<Props> = (props) => {
     };
     area.addEventListener("wheel", onWheel, { passive: false });
     return () => area.removeEventListener("wheel", onWheel);
-  }, [isHelpHidden]);
+  }, [isHelpHidden, tooSmall]);
 
   // Dragging empty canvas pans the view.
   const handlePanStart = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -630,11 +637,8 @@ const Play: React.FC<Props> = (props) => {
 
   // Used to run the circuit simulation constantly when started.
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (running) {
-        simLogic();
-      }
-    }, 500);
+    if (!running) return;
+    const timer = setInterval(simLogic, 500);
     return () => clearInterval(timer);
   }, [running]);
 
@@ -653,39 +657,35 @@ const Play: React.FC<Props> = (props) => {
   // Triggered when dropping
   const dropHandler = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (!running) {
-      const data = event.dataTransfer.getData(DRAG_SRC);
-      const type = event.dataTransfer.getData(DRAG_TYPE);
-      const sentID = event.dataTransfer.getData(DRAG_ID);
+    const data = event.dataTransfer.getData(DRAG_SRC);
+    const type = event.dataTransfer.getData(DRAG_TYPE);
+    const sentID = event.dataTransfer.getData(DRAG_ID);
 
-      if (event.currentTarget.id === "playArea") {
-        const { x: xPos, y: yPos } = toWorld(event.clientX, event.clientY);
-        // Anything not dragged from the toolbox or the canvas (the GitHub
-        // logo, an image from another tab, selected text) has no type.
-        const isGate = nodeOffset.some((offset) => offset.type === type);
+    if (event.currentTarget.id === "playArea") {
+      const { x: xPos, y: yPos } = toWorld(event.clientX, event.clientY);
+      // Anything not dragged from the toolbox or the canvas (the GitHub
+      // logo, an image from another tab, selected text) has no type.
+      const isGate = nodeOffset.some((offset) => offset.type === type);
 
-        const existingItemIndex = circuit.findIndex(
-          (item) =>
-            item.type === type && item.addedToPlayArea && item.id === sentID
-        );
+      const existingItemIndex = circuit.findIndex(
+        (item) =>
+          item.type === type && item.addedToPlayArea && item.id === sentID
+      );
 
-        if (isGate) {
-          // If it exists and has been added to the playArea before, update its x and y values
-          if (existingItemIndex !== -1 && toolDrag === false) {
-            setCircuit((previous) =>
-              previous.map((item, index) => {
-                if (index === existingItemIndex) {
-                  return { ...item, x: xPos, y: yPos };
-                }
-                return item;
-              })
-            );
-          } else {
-            // If it doesn't exist or hasn't been added to the playArea before,
-            // create a new item with a new UUID and set addedToPlayArea to true
-            addComponent(type, data, xPos, yPos);
-            setToolDrag(false);
-          }
+      if (isGate) {
+        // If it exists and has been added to the playArea before, update
+        // its x and y values. Moving works while the circuit runs.
+        if (existingItemIndex !== -1 && toolDrag === false) {
+          setCircuit((previous) =>
+            previous.map((item) =>
+              item.id === sentID ? { ...item, x: xPos, y: yPos } : item
+            )
+          );
+        } else if (!running) {
+          // If it doesn't exist or hasn't been added to the playArea before,
+          // create a new item with a new UUID and set addedToPlayArea to true
+          addComponent(type, data, xPos, yPos);
+          setToolDrag(false);
         }
       }
     }
@@ -706,9 +706,8 @@ const Play: React.FC<Props> = (props) => {
     ]);
   };
 
-  // Clicking a toolbox item adds it to the middle of the view, for touch
-  // screens where drag and drop isn't available. Repeated clicks are
-  // staggered so new parts don't land exactly on top of each other.
+  // Clicking a toolbox item adds it to the middle of the view. Repeated
+  // clicks are staggered so new parts don't land exactly on top of each other.
   const addFromToolbox = (type: string, src: string) => {
     const area = playAreaRef.current;
     if (running || !area) return;
@@ -914,11 +913,11 @@ const Play: React.FC<Props> = (props) => {
 
   // Simulate logical operations for the circuit.
   function simLogic() {
-    // Store temporary state arrays
-    let updatedArrows = [...arrows];
-    let updatedCircuit = [...circuit];
+    // Work on copies of the latest state.
+    let updatedArrows = arrowsRef.current.map((arrow) => ({ ...arrow }));
+    let updatedCircuit = [...circuitRef.current];
 
-    let topoOrder = topologicalSort(circuit, arrows);
+    let topoOrder = topologicalSort(updatedCircuit, updatedArrows);
 
     for (let i = 0; i < topoOrder.length; i++) {
       let item = updatedCircuit.find((item) => item.id === topoOrder[i]);
@@ -1123,39 +1122,47 @@ const Play: React.FC<Props> = (props) => {
         }
       }
     }
-    setArrows(updatedArrows);
-    setCircuit(updatedCircuit);
+    // Write back only the wire signals and LED states. Anything else, such as
+    // a part moved or an input toggled since this tick read the state, is
+    // kept.
+    const activeByKey = new Map(
+      updatedArrows.map((arrow) => [arrow.key, arrow.active])
+    );
+    const ledHigh = new Map(
+      updatedCircuit
+        .filter((comp) => comp.type === "LED")
+        .map((comp) => [comp.id, comp.outputHigh])
+    );
+    setArrows((previous) =>
+      previous.map((arrow) =>
+        activeByKey.has(arrow.key) && activeByKey.get(arrow.key) !== arrow.active
+          ? { ...arrow, active: activeByKey.get(arrow.key) }
+          : arrow
+      )
+    );
+    setCircuit((previous) =>
+      previous.map((comp) =>
+        ledHigh.has(comp.id) && ledHigh.get(comp.id) !== comp.outputHigh
+          ? { ...comp, outputHigh: ledHigh.get(comp.id) }
+          : comp
+      )
+    );
   }
 
-  // Toggle output for input components.
+  // Toggle output for input components. Works while the circuit runs; the
+  // change takes effect on the next simulation tick.
   const switchInput = (id: string) => {
-    if (!running) {
-      const foundItem = circuit.find((item) => item.id === id);
-
-      switch (foundItem.outputHigh) {
-        case false:
-          setCircuit(
-            circuit.map((item) =>
-              item.id === foundItem.id
-                ? { ...item, src: ImageList[7].src, outputHigh: true }
-                : { ...item }
-            )
-          );
-
-          break;
-        case true:
-          setCircuit(
-            circuit.map((item) =>
-              item.id === foundItem.id
-                ? { ...item, src: ImageList[1].src, outputHigh: false }
-                : { ...item }
-            )
-          );
-          break;
-        default:
-          break;
-      }
-    }
+    setCircuit((previous) =>
+      previous.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              outputHigh: !item.outputHigh,
+              src: item.outputHigh ? ImageList[1].src : ImageList[7].src,
+            }
+          : item
+      )
+    );
   };
 
   // Delete selected circuit component.
@@ -1453,6 +1460,22 @@ const Play: React.FC<Props> = (props) => {
     }
   };
 
+  if (tooSmall) {
+    return (
+      <Wrapper>
+        <SmallScreenMessage>
+          <img src={InvertedChip} alt="" />
+          <h2 className="h4">This needs a bigger screen</h2>
+          <p className="mb-0">
+            The circuit sandbox needs a window at least {MIN_WIDTH} ×{" "}
+            {MIN_HEIGHT} pixels and a mouse. Try it on a laptop or desktop, or
+            make this window bigger.
+          </p>
+        </SmallScreenMessage>
+      </Wrapper>
+    );
+  }
+
   return (
     <Wrapper onMouseUp={clearPendingConnection}>
       <Toolbox>
@@ -1645,7 +1668,8 @@ const Play: React.FC<Props> = (props) => {
             <div>
               <b>Adding, removing & repositioning components.</b> <br />
               Drag items with left click (or click one in the toolbox to add
-              it), remove with middle click. (Circuit must be paused)
+              it), remove with middle click. Parts can be moved while the
+              circuit runs; adding and removing them needs it paused.
               <br />
               <video controls muted>
                 <source src={addMoveVid} type="video/webm" />
@@ -1663,8 +1687,8 @@ const Play: React.FC<Props> = (props) => {
             </div>
             <div>
               <b>Toggling input components & running the circuit.</b>
-              <br /> Left click the component. (Circuit must be paused to
-              toggle inputs)
+              <br /> Left click the component. Inputs can be toggled while the
+              circuit runs.
               <br />
               <video controls muted>
                 <source src={inputVid} type="video/webm" />
