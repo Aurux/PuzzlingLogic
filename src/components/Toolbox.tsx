@@ -18,6 +18,8 @@ export interface Hovered {
 interface Props {
   running: boolean;
   onToggleRun: () => void;
+  speed: number;
+  onSpeedChange: (speed: number) => void;
   onReset: () => void;
   defs: CompositeDef[];
   defMap: Map<string, CompositeDef>;
@@ -57,8 +59,27 @@ const pulse = keyframes`
   50% { opacity: 0.3; }
 `;
 
-const Status = styled.div<{ running: boolean }>`
+export const SPEEDS = [0.5, 1, 2, 4, 8];
+
+const StatusRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 0 10px 6px;
+  font-size: 0.85rem;
+  color: #c9ccd1;
+
+  select {
+    padding: 0 2px;
+    border: 1px solid #6c757d;
+    border-radius: 4px;
+    background: #2b2f36;
+    color: white;
+    font-size: 0.8rem;
+  }
+`;
+
+const Status = styled.div<{ running: boolean }>`
   font-size: 0.85rem;
   color: #c9ccd1;
 
@@ -330,6 +351,8 @@ function PartInfo({
 const Toolbox = ({
   running,
   onToggleRun,
+  speed,
+  onSpeedChange,
   onReset,
   defs,
   defMap,
@@ -377,7 +400,23 @@ const Toolbox = ({
           Clear
         </button>
       </Controls>
-      <Status running={running}>{running ? "Running" : "Stopped"}</Status>
+      <StatusRow>
+        <Status running={running}>{running ? "Running" : "Stopped"}</Status>
+        <label>
+          Speed{" "}
+          <select
+            value={speed}
+            onChange={(event) => onSpeedChange(Number(event.target.value))}
+            title="How fast the circuit runs"
+          >
+            {SPEEDS.map((value) => (
+              <option key={value} value={value}>
+                {value}×
+              </option>
+            ))}
+          </select>
+        </label>
+      </StatusRow>
 
       <Scroll>
         <SectionTitle>Inputs &amp; outputs</SectionTitle>

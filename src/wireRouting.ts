@@ -102,6 +102,8 @@ const COMPONENT_WIDTH: Record<string, number> = {
   NOT: 106,
 };
 const COMPONENT_HEIGHT = 50;
+// Height of the speed control under a clock.
+export const CLOCK_CONTROL = 24;
 
 // Space kept between wires and components.
 const MARGIN = 8;
@@ -237,7 +239,8 @@ export function componentBox(item: PlacedComponent): Rect {
     left: item.x - 50,
     top: item.y - COMPONENT_HEIGHT / 2,
     right: item.x - 50 + width,
-    bottom: item.y + COMPONENT_HEIGHT / 2,
+    // A clock has its speed control underneath.
+    bottom: item.y + COMPONENT_HEIGHT / 2 + (item.type === "CLOCK" ? CLOCK_CONTROL : 0),
   };
 }
 

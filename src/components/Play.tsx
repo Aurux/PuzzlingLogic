@@ -19,6 +19,7 @@ import {
   componentBox,
   compositeSize,
   listPins,
+  pinPosition,
   previewWires,
   routeWires,
   WireLayout,
@@ -33,6 +34,8 @@ import {
   bankBitId,
   bankPins,
   buildNetlist,
+  clockLevel,
+  CLOCK_PERIOD,
   parsePin,
   pinValue,
   step,
@@ -104,6 +107,9 @@ const DRAG_SRC = "application/x-puzzling-logic-src";
 const DRAG_TYPE = "application/x-puzzling-logic-type";
 const DRAG_ID = "application/x-puzzling-logic-id";
 
+// How often the simulation ticks while running.
+const TICK_MS = 500;
+
 const ON = "#25A07F";
 const OFF = "#444853";
 
@@ -149,6 +155,27 @@ const PlayArea = styled.div`
 
   &.panning {
     cursor: grabbing;
+  }
+
+  /* While a wire is drawn, pins it can connect to grow when the pointer is
+     over them, and pins it can't are dimmed. */
+  &.wiring {
+    cursor: crosshair;
+  }
+
+  &.from-output .pin-input:hover,
+  &.from-input .pin-output:hover {
+    background: yellow;
+    transform: scale(1.35);
+  }
+
+  &.from-output .pin-output:not(.wire-start),
+  &.from-input .pin-input:not(.wire-start) {
+    opacity: 0.35;
+  }
+
+  .wire-start {
+    background: yellow;
   }
 `;
 
@@ -322,6 +349,39 @@ const CompositeBox = styled.div`
     button:disabled {
       opacity: 0.4;
     }
+  }
+`;
+
+const ClockSpeed = styled.div`
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 80px;
+  height: 20px;
+  padding: 0 2px;
+  border-radius: 10px;
+  background: #f8f9fa;
+  border: 1.5px solid #495057;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #343a40;
+  cursor: move;
+
+  button {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: #dee2e6;
+    line-height: 16px;
+    font-weight: 700;
+  }
+
+  button:disabled {
+    opacity: 0.35;
   }
 `;
 
@@ -557,6 +617,16 @@ const alignTransform = (align: "left" | "right" | "center") =>
     : undefined;
 
 const isBank = (type: string) => type === SWITCH_BANK || type === LED_BANK;
+
+// Clock speeds: how many ticks it stays on, then off, fastest first. Two is
+// the fastest because flip-flops need more than one tick to settle; to go
+// faster, run the whole simulation faster.
+const CLOCK_SPEEDS = [2, 4, 8, 16];
+// A full on-off cycle takes 2 × count ticks, of TICK_MS / speed each.
+const clockSpeedLabel = (count: number, speed: number) => {
+  const hz = (1000 * speed) / (2 * count * TICK_MS);
+  return hz >= 1 ? `${hz} Hz` : `1/${Math.round(1 / hz)} Hz`;
+};
 // Parts whose size is set with − and +.
 const hasCount = (type: string) => isBank(type) || type === SEVEN_SEG;
 
@@ -634,6 +704,8 @@ const bankValue = (bits: boolean[] | undefined) =>
 
 interface BoardPartProps {
   item: BoardItem;
+  // Simulation speed, for clock labels.
+  speed: number;
   // Hidden while its label is being edited.
   editing: boolean;
   onToggleInput: (id: string) => void;
@@ -651,6 +723,7 @@ interface BoardPartProps {
 // same component type between renders instead of remounting every part.
 const BoardPart = ({
   item,
+  speed,
   editing,
   onToggleInput,
   onToggleBit,
@@ -850,6 +923,39 @@ const BoardPart = ({
         }}
         onMouseEnter={() => onHover({ type: item.type })}
       />
+      {item.type === "CLOCK" && (
+        <ClockSpeed
+          className="board-part"
+          data-part={item.id}
+          style={{ left: item.x - 50, top: item.y + 27 }}
+        >
+          <button
+            type="button"
+            aria-label="Slower"
+            title="Slower"
+            disabled={(item.count ?? CLOCK_PERIOD) >= CLOCK_SPEEDS[CLOCK_SPEEDS.length - 1]}
+            onClick={(event) => {
+              event.stopPropagation();
+              onResize(item.id, -1);
+            }}
+          >
+            −
+          </button>
+          <span>{clockSpeedLabel(item.count ?? CLOCK_PERIOD, speed)}</span>
+          <button
+            type="button"
+            aria-label="Faster"
+            title="Faster"
+            disabled={(item.count ?? CLOCK_PERIOD) <= CLOCK_SPEEDS[0]}
+            onClick={(event) => {
+              event.stopPropagation();
+              onResize(item.id, 1);
+            }}
+          >
+            +
+          </button>
+        </ClockSpeed>
+      )}
       {label}
     </>
   );
@@ -907,11 +1013,15 @@ const Play: React.FC<Props> = (props) => {
   const [start, setStart] = useState<string>("");
   const [linked, setLinked] = useState<string[]>([]);
   const [running, setRunning] = useState<boolean>(false);
+  // Ticks per TICK_MS: 1 is normal speed.
+  const [speed, setSpeed] = useState(1);
   const [isHelpHidden, setIsHelpHidden] = useState(true);
   const [hovered, setHovered] = useState<Hovered | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [panning, setPanning] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Where the pointer is while a wire is being drawn, in world coordinates.
+  const [pointer, setPointer] = useState<Point | null>(null);
   // The part whose label is being edited.
   const [editing, setEditing] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{
@@ -1094,17 +1204,17 @@ const Play: React.FC<Props> = (props) => {
         item.bits?.forEach((bit, k) => switches.set(bankBitId(item.id, k), bit));
       }
     }
-    // Clocks are on for two ticks, then off for two.
     clockTick.current += 1;
-    const clock = Math.floor(clockTick.current / 2) % 2 === 1;
-    step(net, signals, (id) => switches.get(id) ?? false, clock);
+    const tick = clockTick.current;
+    step(net, signals, (id) => switches.get(id) ?? false, tick);
 
     // Write back only LED states and wire signals, so anything changed since
     // this tick read the state (a part moved, an input toggled) is kept.
     setCircuit((previous) =>
       previous.map((item) => {
         if (item.type === "CLOCK") {
-          return item.outputHigh === clock ? item : { ...item, outputHigh: clock };
+          const on = clockLevel(tick, item.count);
+          return item.outputHigh === on ? item : { ...item, outputHigh: on };
         }
         if (item.type === LED_BANK || item.type === SEVEN_SEG) {
           const bits = Array.from({ length: bankPins(item) }, (_, k) =>
@@ -1129,9 +1239,9 @@ const Play: React.FC<Props> = (props) => {
 
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(simLogic, 500);
+    const timer = setInterval(simLogic, TICK_MS / speed);
     return () => clearInterval(timer);
-  }, [running]);
+  }, [running, speed]);
 
   // ---- Adding, moving and removing parts
 
@@ -1144,11 +1254,38 @@ const Play: React.FC<Props> = (props) => {
     event.dataTransfer.setData(DRAG_SRC, src);
     event.dataTransfer.setData(DRAG_TYPE, type);
     event.dataTransfer.setData(DRAG_ID, id);
-    // Hold the drag image by its centre, which is where the part will land.
-    const ghost =
-      event.currentTarget.querySelector("img") ?? event.currentTarget;
+    // The drag image is the part at the size it will be on the board, held
+    // by its centre, which is where it lands. Browsers would otherwise draw
+    // the toolbox icon at its full natural size.
+    const icon = event.currentTarget.querySelector("img");
+    let ghost: HTMLElement;
+    if (icon && type !== "COMPOSITE" && !hasCount(type) && type !== "TEXT") {
+      // A copy of the icon, which is already loaded, sized explicitly.
+      const image = icon.cloneNode() as HTMLImageElement;
+      const height = 50 * view.zoom;
+      const ratio = icon.naturalWidth / icon.naturalHeight || 2;
+      Object.assign(image.style, {
+        height: `${height}px`,
+        width: `${height * ratio}px`,
+        maxWidth: "none",
+      });
+      ghost = image;
+    } else {
+      // Boxes are drawn by the board, so the tile itself stands in for them.
+      ghost = event.currentTarget.cloneNode(true) as HTMLElement;
+      ghost.style.width = `${event.currentTarget.offsetWidth}px`;
+    }
+    Object.assign(ghost.style, {
+      position: "fixed",
+      top: "-1000px",
+      left: "-1000px",
+      pointerEvents: "none",
+    });
+    document.body.appendChild(ghost);
     const rect = ghost.getBoundingClientRect();
     event.dataTransfer.setDragImage(ghost, rect.width / 2, rect.height / 2);
+    // The browser has taken its picture by the next frame.
+    setTimeout(() => ghost.remove(), 0);
   };
 
   const addComponent = (type: string, src: string, x: number, y: number) => {
@@ -1203,7 +1340,15 @@ const Play: React.FC<Props> = (props) => {
     } else {
       setCircuit((previous) => [
         ...previous,
-        { id, type, src, x, y, outputHigh: type === "NOT" },
+        {
+          id,
+          type,
+          src,
+          x,
+          y,
+          outputHigh: type === "NOT",
+          ...(type === "CLOCK" ? { count: CLOCK_PERIOD } : {}),
+        },
       ]);
     }
   };
@@ -1292,6 +1437,12 @@ const Play: React.FC<Props> = (props) => {
     setCircuit((previous) =>
       previous.map((item) => {
         if (item.id !== id) return item;
+        if (item.type === "CLOCK") {
+          // + is faster: fewer ticks on and off.
+          const k = CLOCK_SPEEDS.indexOf(item.count ?? CLOCK_PERIOD);
+          const next = Math.min(CLOCK_SPEEDS.length - 1, Math.max(0, k - change));
+          return { ...item, count: CLOCK_SPEEDS[next] };
+        }
         const limit = item.type === SEVEN_SEG ? 8 : BANK_MAX;
         const n = Math.min(limit, Math.max(1, (item.count ?? 0) + change));
         const pins = bankPins({ type: item.type, count: n });
@@ -1341,18 +1492,33 @@ const Play: React.FC<Props> = (props) => {
 
   // ---- Wiring
 
-  // Called when the user starts dragging from an output node.
+  // Called when the user presses on a pin to start a wire. Wires can be
+  // drawn either way: from an output to an input or from an input to an
+  // output.
   const handleNodeStart = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
     setStart(event.currentTarget.id);
+    setPointer(toWorld(event.clientX, event.clientY));
   };
 
-  // Connects the pending output node to this input node.
+  // Connects the pin the wire started from to this one, if one is an output
+  // and the other an input.
   const handleNodeEnd = (event: React.MouseEvent<HTMLButtonElement>) => {
-    const end = event.currentTarget.id;
+    const here = event.currentTarget.id;
+    const from = parsePin(start);
+    const to = parsePin(here);
+    setPointer(null);
+    if (!from || !to || from.kind === to.kind) {
+      setStart("");
+      return;
+    }
+    const [output, input] = from.kind === "output" ? [start, here] : [here, start];
     const isDuplicate = arrows.some(
-      (arrow) => arrow.start === start && arrow.end === end
+      (arrow) => arrow.start === output && arrow.end === input
     );
-    if (start !== "" && start !== end && !isDuplicate) {
+    if (from.componentId !== to.componentId && !isDuplicate) {
+      const start = output;
+      const end = input;
       setArrows((previous) => [
         ...previous,
         { start, end, active: false, key: uuidv4() },
@@ -1368,10 +1534,11 @@ const Play: React.FC<Props> = (props) => {
     setStart("");
   };
 
-  // A mouse-up that didn't land on an input node abandons the pending
-  // connection, so a later click on an input doesn't wire it to a stale output.
+  // A mouse-up that didn't land on a pin abandons the wire being drawn, so a
+  // later click on a pin doesn't join it to a stale one.
   const clearPendingConnection = () => {
     if (start !== "") setStart("");
+    setPointer(null);
   };
 
   // Middle-clicking a node removes every wire attached to it.
@@ -1441,6 +1608,7 @@ const Play: React.FC<Props> = (props) => {
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (start !== "") setPointer(toWorld(event.clientX, event.clientY));
     const current = gesture.current;
     if (!current) return;
     const dx = event.clientX - current.pointerX;
@@ -1535,6 +1703,8 @@ const Play: React.FC<Props> = (props) => {
         }
       } else if (event.key === "Escape") {
         setSelected(new Set());
+        setStart("");
+        setPointer(null);
       } else if ((event.ctrlKey || event.metaKey) && event.key === "a") {
         if (tooSmall || !isHelpHidden) return;
         event.preventDefault();
@@ -1662,14 +1832,44 @@ const Play: React.FC<Props> = (props) => {
           id={id}
           type="button"
           aria-label={`${pin.kind} ${pin.name.replace(/\D/g, "")}`}
-          className={linked.includes(id) ? "linked" : undefined}
+          className={[
+            `pin-${pin.kind}`,
+            linked.includes(id) ? "linked" : "",
+            id === start ? "wire-start" : "",
+          ].join(" ")}
           style={{ left: pin.x - 10, top: pin.y - 10 }}
-          onMouseDown={pin.kind === "output" ? handleNodeStart : undefined}
-          onMouseUp={pin.kind === "input" ? handleNodeEnd : undefined}
+          onMouseDown={handleNodeStart}
+          onMouseUp={handleNodeEnd}
           onAuxClick={handleClearConnections}
         />
       );
     });
+
+  // The wire being drawn: from its pin to the pointer, with one bend.
+  const wirePreview = () => {
+    const from = parsePin(start);
+    const item = from && circuit.find((part) => part.id === from.componentId);
+    const origin = item && pinPosition(item, `${from.kind}${from.index}`);
+    if (!origin || !pointer) return null;
+    const midX = Math.round((origin.x + pointer.x) / 2);
+    return (
+      <path
+        d={wirePath([
+          origin,
+          { x: midX, y: origin.y },
+          { x: midX, y: pointer.y },
+          pointer,
+        ])}
+        stroke="#495057"
+        strokeOpacity={0.75}
+        strokeWidth={4}
+        strokeDasharray="10 8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    );
+  };
 
   if (tooSmall) {
     return (
@@ -1692,6 +1892,8 @@ const Play: React.FC<Props> = (props) => {
       <Toolbox
         running={running}
         onToggleRun={() => setRunning(!running)}
+        speed={speed}
+        onSpeedChange={setSpeed}
         onReset={clearBoard}
         defs={defs}
         defMap={defMap}
@@ -1705,7 +1907,10 @@ const Play: React.FC<Props> = (props) => {
         <PlayArea
           id="playArea"
           ref={playAreaRef}
-          className={panning ? "panning" : undefined}
+          className={[
+            panning ? "panning" : "",
+            start !== "" ? `wiring from-${parsePin(start)?.kind}` : "",
+          ].join(" ")}
           style={{
             backgroundSize: `${20 * view.zoom}px ${20 * view.zoom}px`,
             backgroundPosition: `${view.x}px ${view.y}px`,
@@ -1747,6 +1952,7 @@ const Play: React.FC<Props> = (props) => {
               <div key={item.id}>
                 <BoardPart
                   item={item}
+                  speed={speed}
                   editing={editing === item.id}
                   onToggleInput={switchInput}
                   onToggleBit={toggleBit}
@@ -1767,6 +1973,7 @@ const Play: React.FC<Props> = (props) => {
               </div>
             ))}
             <Wires>
+              {wirePreview()}
               {/* Inactive wires first so live signals are drawn on top. */}
               {[...arrows]
                 .sort((a, b) => Number(a.active) - Number(b.active))
@@ -1907,7 +2114,9 @@ const Play: React.FC<Props> = (props) => {
             </div>
             <div>
               <b>Linking parts.</b>
-              <br /> Drag from an output node to an input node. Middle-click a
+              <br /> Drag from an output node to an input node, or the other
+              way round; a dashed wire follows the pointer until you let go.
+              Let go anywhere else, or press Escape, to cancel. Middle-click a
               node to remove its wires.
               <br />
               <video controls muted>
@@ -1955,7 +2164,9 @@ const Play: React.FC<Props> = (props) => {
               <b>Clocks and displays.</b>
               <br />
               A Clock turns itself on and off while the circuit runs, for
-              counters and other circuits that step in time. A 7-segment
+              counters and other circuits that step in time; − and + under it
+              change its speed, and Speed above the toolbox speeds up the
+              whole circuit. A 7-segment
               display lights a segment for each input that's on, a to g for
               each digit; use − and + to put more digits side by side.
             </div>

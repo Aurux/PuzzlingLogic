@@ -96,9 +96,17 @@ export function parsePin(pinId: string): {
 
 interface FlatComponent {
   id: string;
-  // INPUT (a top-level switch), LED, BUF (a composite's port), or a gate.
+  // INPUT (a top-level switch), LED, BUF (a composite's port), CLOCK, or a
+  // gate.
   type: string;
+  // For a clock: how many ticks it stays on, and then off.
+  period?: number;
 }
+
+// A clock stays on for `count` ticks, then off for as many.
+export const CLOCK_PERIOD = 2;
+export const clockLevel = (tick: number, period = CLOCK_PERIOD) =>
+  Math.floor(tick / period) % 2 === 1;
 
 export interface Netlist {
   components: FlatComponent[];
@@ -169,6 +177,8 @@ export function buildNetlist(
           if (isSwitches) alias.set(`${id}-output${k}`, `${prefix}${bit}-output0`);
           else alias.set(`${id}-input${k}`, `${prefix}${bit}-input0`);
         }
+      } else if (item.type === "CLOCK") {
+        flat.push({ id, type: "CLOCK", period: item.count ?? CLOCK_PERIOD });
       } else if (item.type === "TEXT") {
         // A label on the board; nothing to simulate.
       } else if (
@@ -258,13 +268,13 @@ export function pinValue(
 }
 
 // Runs one tick, updating `signals` (output pin -> value) in place.
-// `switchValue` gives the state of each top-level input switch, and `clock`
-// the level every CLOCK part outputs this tick.
+// `switchValue` gives the state of each top-level input switch, and `tick`
+// counts ticks so clocks know when to turn on and off.
 export function step(
   netlist: Netlist,
   signals: Map<string, boolean>,
   switchValue: (componentId: string) => boolean,
-  clock = false
+  tick = 0
 ) {
   for (const i of netlist.order) {
     const component = netlist.components[i];
@@ -279,7 +289,7 @@ export function step(
         signals.set(output, in0());
         break;
       case "CLOCK":
-        signals.set(output, clock);
+        signals.set(output, clockLevel(tick, component.period));
         break;
       case "LED":
         break;
