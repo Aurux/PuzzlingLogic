@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import styled from "styled-components";
-import Xarrow, { Xwrapper, useXarrow } from "react-xarrows";
 import { v4 as uuidv4 } from "uuid";
 
 import { CircuitItem, ArrowItem } from "./Examples";
+import { nodeOffset, routeWires, Point } from "../wireRouting";
 
 // Multimedia imports
 import InvertedChip from "/src/assets/chip2.png";
@@ -279,42 +279,24 @@ const DRAG_SRC = "application/x-puzzling-logic-src";
 const DRAG_TYPE = "application/x-puzzling-logic-type";
 const DRAG_ID = "application/x-puzzling-logic-id";
 
-// Offset map for connection nodes.
-const nodeOffset = [
-  { type: "LED", inputs: { y1: -10, x1: -60 } },
-  {
-    type: "AND",
-    inputs: { y1: -20, x1: -60, y2: 0, x2: -60 },
-    outputs: { y1: -10, x1: 45 },
-  },
-  {
-    type: "NAND",
-    inputs: { y1: -20, x1: -60, y2: 0, x2: -60 },
-    outputs: { y1: -10, x1: 48 },
-  },
-  {
-    type: "OR",
-    inputs: { y1: -20, x1: -60, y2: 0, x2: -60 },
-    outputs: { y1: -10, x1: 45 },
-  },
-  {
-    type: "NOR",
-    inputs: { y1: -20, x1: -60, y2: 0, x2: -60 },
-    outputs: { y1: -10, x1: 45 },
-  },
-  {
-    type: "XOR",
-    inputs: { y1: -20, x1: -60, y2: 0, x2: -60 },
-    outputs: { y1: -10, x1: 45 },
-  },
-  {
-    type: "XNOR",
-    inputs: { y1: -20, x1: -60, y2: 0, x2: -60 },
-    outputs: { y1: -10, x1: 48 },
-  },
-  { type: "NOT", inputs: { y1: -13, x1: -60 }, outputs: { y1: -13, x1: 42 } },
-  { type: "INPUT", outputs: { y1: -10, x1: 40 } },
-];
+
+// SVG layer for wires. Components and nodes use position: fixed in viewport
+// coordinates, so the layer covers the viewport and sits beneath them.
+const Wires = styled.svg`
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+`;
+
+function wirePath(points: Point[]) {
+  return points
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`)
+    .join(" ");
+}
 
 interface CircuitComponentProps {
   item: any;
@@ -341,8 +323,6 @@ const CircuitComponent = ({
   onLeave,
   onDragStart,
 }: CircuitComponentProps) => {
-  const updateXarrow = useXarrow();
-
   const imgSrc =
     item.type === "LED" && item.outputHigh ? ImageList[6].src : item.src;
 
@@ -368,11 +348,6 @@ const CircuitComponent = ({
           zIndex: 5,
         }}
         onDragStart={(event) => onDragStart(event, imgSrc, item.id, item.type)}
-        onDragEnd={() => {
-          setTimeout(() => {
-            updateXarrow();
-          }, 500);
-        }}
         onClick={
           item.type === "INPUT" ? () => onToggleInput(item.id) : undefined
         }
@@ -416,6 +391,19 @@ const Play: React.FC<Props> = (props) => {
   const [running, setRunning] = useState<boolean>(false);
   const [isHelpHidden, setIsHelpHidden] = useState(true);
   const [tooltipShow, setTooltipShow] = useState<string>("");
+
+  // Wire routes depend only on where components are and what connects to
+  // what, not on signal state, so they're recomputed only when that changes
+  // and not on every simulation tick.
+  const geometryKey = JSON.stringify([
+    circuit.map((item) => [item.id, item.type, item.x, item.y]),
+    arrows.map((arrow) => [arrow.key, arrow.start, arrow.end]),
+  ]);
+  const wireRoutes = useMemo(
+    () => routeWires(circuit, arrows),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [geometryKey]
+  );
 
   // Set circuit from example if props are set.
   useEffect(() => {
@@ -1284,6 +1272,7 @@ const Play: React.FC<Props> = (props) => {
             if (item.name !== "INPUT-ON" && item.name !== "LED-ON") {
               return (
                 <ListItem
+                  key={item.name}
                   className="list-group-item"
                   onMouseEnter={() => handleMouseEnter(item.name)}
                   onMouseLeave={() => handleMouseLeave()}
@@ -1305,38 +1294,39 @@ const Play: React.FC<Props> = (props) => {
       </Toolbox>
       {isHelpHidden && (
         <PlayArea id="playArea" onDragOver={allowDrop} onDrop={dropHandler}>
-          <Xwrapper>
-            {circuit.map((item, index) => (
-              <div id={item.id} key={item.id + "div"}>
-                <CircuitComponent
-                  item={item}
-                  onToggleInput={switchInput}
-                  onDelete={handleDeleteComponent}
-                  onHover={handleMouseEnter}
-                  onLeave={handleMouseLeave}
-                  onDragStart={dragStartHandler}
-                />
-                {setupNodes(item.type, item.id, [item.x, item.y])}
-              </div>
-            ))}
-            {arrows.map((ar) => (
-              <Xarrow
-                showHead={false}
-                showTail={false}
-                //animateDrawing={true}
-                path="grid"
-                gridBreak="20%20"
-                start={ar.start}
-                end={ar.end}
-                color={ar.active ? "#25A07F" : "#444853"}
-                startAnchor="bottom"
-                endAnchor="top"
-                //key={ar.key}
-                zIndex={ar.active ? 2 : 1}
-                SVGcanvasStyle={{ margin: 20 }}
+          {circuit.map((item) => (
+            <div key={item.id}>
+              <CircuitComponent
+                item={item}
+                onToggleInput={switchInput}
+                onDelete={handleDeleteComponent}
+                onHover={handleMouseEnter}
+                onLeave={handleMouseLeave}
+                onDragStart={dragStartHandler}
               />
-            ))}
-          </Xwrapper>
+              {setupNodes(item.type, item.id, [item.x, item.y])}
+            </div>
+          ))}
+          <Wires>
+            {/* Inactive wires first so live signals are drawn on top. */}
+            {[...arrows]
+              .sort((a, b) => Number(!!a.active) - Number(!!b.active))
+              .map((arrow) => {
+                const points = wireRoutes.get(arrow.key);
+                if (!points) return null;
+                return (
+                  <path
+                    key={arrow.key}
+                    d={wirePath(points)}
+                    stroke={arrow.active ? "#25A07F" : "#444853"}
+                    strokeWidth={4}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                );
+              })}
+          </Wires>
 
           <HelpButton
             type="button"
