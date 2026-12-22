@@ -23,27 +23,49 @@ import XNORGate from "/src/assets/gates/xno.png";
 // Style
 const Wrapper = styled.div`
   /* Clears the fixed navbar. */
-  padding: 64px 8px 16px 8px;
+  padding: 80px 24px 32px;
   background: #25a07f;
   min-height: 100vh;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-content: flex-start;
+`;
+
+const Grid = styled.div`
+  max-width: 1400px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 24px;
 `;
 
 const CardDiv = styled.div`
-  width: 18rem;
-  height: fit-content;
-  margin: 1em;
-
+  display: flex;
+  flex-direction: column;
+  border: none;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
   border-radius: 10px;
   overflow: hidden;
   transition: transform 0.3s;
 
   &:hover {
-    transform: translateY(-5px); // Move the card up when hovered
+    transform: translateY(-5px);
+  }
+
+  .card-img-top {
+    aspect-ratio: 2 / 1;
+    object-fit: cover;
+    border-radius: 0;
+  }
+
+  .card-body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .btn-group {
+    margin-top: auto;
+  }
+
+  .btn {
+    white-space: nowrap;
   }
 `;
 
@@ -278,6 +300,7 @@ const Examples = ({ importContent }: Props) => {
       y: 597,
       addedToPlayArea: true,
       outputHigh: false,
+      label: "D",
     },
     {
       id: "c82696c7-4383-4c19-b1a3-3b9efa186927",
@@ -287,6 +310,7 @@ const Examples = ({ importContent }: Props) => {
       y: 424,
       addedToPlayArea: true,
       outputHigh: false,
+      label: "Q",
     },
     {
       id: "a2faa1f1-4d9c-4189-b148-9e0cb5043514",
@@ -296,6 +320,7 @@ const Examples = ({ importContent }: Props) => {
       y: 528,
       addedToPlayArea: true,
       outputHigh: false,
+      label: "Q\u0304",
     },
     {
       id: "03841811-06b2-4c4f-8df1-c3ee1e2ed567",
@@ -631,136 +656,154 @@ const Examples = ({ importContent }: Props) => {
 
   return (
     <Wrapper>
-      <CardDiv className="card">
-        <img src={OssImg} className="card-img-top" alt="..." />
-        <div className="card-body">
-          <h5 className="card-title">Ring Oscillator</h5>
-          <p className="card-text">
-            Using an odd number of NOT gates connected in a looped series
-            produces an oscillating square wave output.
-          </p>
-          <div
-            className="btn-group"
-            role="group"
-            aria-label="Example actions"
-          >
-            <a
-              className="btn btn-outline-primary"
-              href="https://en.wikipedia.org/wiki/Ring_oscillator"
-              target="_blank"
-              rel="noreferrer"
+      <Grid>
+        <CardDiv className="card">
+          <img
+            src={OssImg}
+            className="card-img-top"
+            alt="A ring oscillator: three NOT gates in a loop driving an LED"
+          />
+          <div className="card-body">
+            <h5 className="card-title">Ring Oscillator</h5>
+            <p className="card-text">
+              Using an odd number of NOT gates connected in a looped series
+              produces an oscillating square wave output.
+            </p>
+            <div
+              className="btn-group"
+              role="group"
+              aria-label="Example actions"
             >
-              Learn more
-            </a>
+              <a
+                className="btn btn-outline-primary"
+                href="https://en.wikipedia.org/wiki/Ring_oscillator"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Learn more
+              </a>
 
-            <button
-              type="button"
-              className="btn btn-outline-success"
-              onClick={() => OpenCirc("Osscillator")}
-            >
-              Open in sandbox
-            </button>
+              <button
+                type="button"
+                className="btn btn-outline-success"
+                onClick={() => OpenCirc("Osscillator")}
+              >
+                Open in sandbox
+              </button>
+            </div>
           </div>
-        </div>
-      </CardDiv>
-      <CardDiv className="card">
-        <img src={SRLatImg} className="card-img-top" alt="..." />
-        <div className="card-body">
-          <h5 className="card-title">S-R Latch</h5>
-          <p className="card-text">
-            A primitive memory element that operates with signal levels (rather
-            than signal transitions) and stores 1 bit of data.
-          </p>
-          <div
-            className="btn-group"
-            role="group"
-            aria-label="Example actions"
-          >
-            <a
-              className="btn btn-outline-primary"
-              href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
-              target="_blank"
-              rel="noreferrer"
+        </CardDiv>
+        <CardDiv className="card">
+          <img
+            src={SRLatImg}
+            className="card-img-top"
+            alt="An S-R latch built from two cross-coupled NOR gates"
+          />
+          <div className="card-body">
+            <h5 className="card-title">S-R Latch</h5>
+            <p className="card-text">
+              A primitive memory element that operates with signal levels
+              (rather than signal transitions) and stores 1 bit of data.
+            </p>
+            <div
+              className="btn-group"
+              role="group"
+              aria-label="Example actions"
             >
-              Learn more
-            </a>
+              <a
+                className="btn btn-outline-primary"
+                href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Learn more
+              </a>
 
-            <button
-              type="button"
-              className="btn btn-outline-success"
-              onClick={() => OpenCirc("SRLatch")}
-            >
-              Open in sandbox
-            </button>
+              <button
+                type="button"
+                className="btn btn-outline-success"
+                onClick={() => OpenCirc("SRLatch")}
+              >
+                Open in sandbox
+              </button>
+            </div>
           </div>
-        </div>
-      </CardDiv>
-      <CardDiv className="card">
-        <img src={DLatImg} className="card-img-top" alt="..." />
-        <div className="card-body">
-          <h5 className="card-title">D Latch</h5>
-          <p className="card-text">
-            A D latch is a primitive memory cell that stores data when the clock
-            is high. In this example the clock signal is generated using a ring
-            oscillator.
-          </p>
-          <div
-            className="btn-group"
-            role="group"
-            aria-label="Example actions"
-          >
-            <a
-              className="btn btn-outline-primary"
-              href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
-              target="_blank"
-              rel="noreferrer"
+        </CardDiv>
+        <CardDiv className="card">
+          <img
+            src={DLatImg}
+            className="card-img-top"
+            alt="A D latch clocked by a ring oscillator"
+          />
+          <div className="card-body">
+            <h5 className="card-title">D Latch</h5>
+            <p className="card-text">
+              A D latch is a primitive memory cell that stores data when the
+              clock is high. In this example the clock signal is generated using
+              a ring oscillator.
+            </p>
+            <div
+              className="btn-group"
+              role="group"
+              aria-label="Example actions"
             >
-              Learn more
-            </a>
+              <a
+                className="btn btn-outline-primary"
+                href="https://www.geeksforgeeks.org/latches-in-digital-logic/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Learn more
+              </a>
 
-            <button
-              type="button"
-              className="btn btn-outline-success"
-              onClick={() => OpenCirc("DLatch")}
-            >
-              Open in sandbox
-            </button>
+              <button
+                type="button"
+                className="btn btn-outline-success"
+                onClick={() => OpenCirc("DLatch")}
+              >
+                Open in sandbox
+              </button>
+            </div>
           </div>
-        </div>
-      </CardDiv>
-      <CardDiv className="card">
-        <img src={AdderImg} className="card-img-top" alt="..." />
-        <div className="card-body">
-          <h5 className="card-title">1-Bit Full Adder</h5>
-          <p className="card-text">
-            A full adder adds two 1-bit inputs, plus a carry bit. It outputs the
-            sum of the input bits plus a carry bit. The carry OUT bit can be
-            chained to another full adder to make higher bit adders.
-          </p>
-          <div
-            className="btn-group"
-            role="group"
-            aria-label="Example actions"
-          >
-            <a
-              className="btn btn-outline-primary"
-              href="https://www.geeksforgeeks.org/full-adder-in-digital-logic/"
-              target="_blank"
-              rel="noreferrer"
+        </CardDiv>
+        <CardDiv className="card">
+          <img
+            src={AdderImg}
+            className="card-img-top"
+            alt="A 1-bit full adder built from XOR, AND and OR gates"
+          />
+          <div className="card-body">
+            <h5 className="card-title">1-Bit Full Adder</h5>
+            <p className="card-text">
+              A full adder adds two 1-bit inputs, plus a carry bit. It outputs
+              the sum of the input bits plus a carry bit. The carry OUT bit can
+              be chained to another full adder to make higher bit adders.
+            </p>
+            <div
+              className="btn-group"
+              role="group"
+              aria-label="Example actions"
             >
-              Learn more
-            </a>
+              <a
+                className="btn btn-outline-primary"
+                href="https://www.geeksforgeeks.org/full-adder-in-digital-logic/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Learn more
+              </a>
 
-            <button
-              type="button"
-              className="btn btn-outline-success"
-              onClick={() => OpenCirc("1BAdder")}
-            >
-              Open in sandbox
-            </button>
+              <button
+                type="button"
+                className="btn btn-outline-success"
+                onClick={() => OpenCirc("1BAdder")}
+              >
+                Open in sandbox
+              </button>
+            </div>
           </div>
-        </div>
-      </CardDiv>
+        </CardDiv>
+      </Grid>
     </Wrapper>
   );
 };

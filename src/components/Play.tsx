@@ -315,8 +315,14 @@ const MAX_ZOOM = 2;
 const clampZoom = (zoom: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
-// The view that fits every component into an area of the given size.
-function fitView(items: BoardItem[], width: number, height: number): View {
+// The view that fits every component, and the wires between them, into an
+// area of the given size.
+function fitView(
+  items: BoardItem[],
+  width: number,
+  height: number,
+  wires?: WireLayout
+): View {
   if (items.length === 0) return { x: 0, y: 0, zoom: 1 };
   let left = Infinity;
   let top = Infinity;
@@ -337,6 +343,15 @@ function fitView(items: BoardItem[], width: number, height: number): View {
     top = Math.min(top, box.top - 20);
     bottom = Math.max(bottom, box.bottom + 20);
   }
+  // Feedback wires loop round outside the parts.
+  wires?.paths.forEach((points) =>
+    points.forEach((p) => {
+      left = Math.min(left, p.x - 12);
+      right = Math.max(right, p.x + 12);
+      top = Math.min(top, p.y - 12);
+      bottom = Math.max(bottom, p.y + 12);
+    })
+  );
   const padding = 32;
   const zoom = Math.min(
     1.25,
@@ -576,13 +591,17 @@ const Play: React.FC<Props> = (props) => {
 
   // Fit a newly loaded example once the board is on screen (it isn't while
   // the window is too small or the help is open).
+  // Waits until the example is the circuit on the board, so its wires are
+  // routed and can be fitted too.
   useEffect(() => {
     const area = playAreaRef.current;
-    if (pendingFit.current && area) {
-      setView(fitView(pendingFit.current, area.clientWidth, area.clientHeight));
+    if (pendingFit.current && pendingFit.current === circuit && area) {
+      setView(
+        fitView(circuit, area.clientWidth, area.clientHeight, wireLayout)
+      );
       pendingFit.current = null;
     }
-  }, [tooSmall, isHelpHidden]);
+  }, [tooSmall, isHelpHidden, circuit, wireLayout]);
 
   // Converts a point on screen to world coordinates.
   const toWorld = (clientX: number, clientY: number) => {
@@ -613,7 +632,8 @@ const Play: React.FC<Props> = (props) => {
 
   const fitToScreen = () => {
     const area = playAreaRef.current;
-    if (area) setView(fitView(circuit, area.clientWidth, area.clientHeight));
+    if (area)
+      setView(fitView(circuit, area.clientWidth, area.clientHeight, wireLayout));
   };
 
   // Mouse wheel zooms around the cursor. Attached natively because React's
